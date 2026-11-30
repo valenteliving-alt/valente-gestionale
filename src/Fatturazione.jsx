@@ -1205,6 +1205,18 @@ function Impostazioni({ stato, sincronizza, lavoro, esitoSync }) {
     return ok;
   };
   const fic = conf?.find((c) => c.chiave === "fic_company_id")?.valore;
+  const [ficStato, setFicStato] = useState(null);
+  const [ficLav, setFicLav] = useState(false);
+  const provaFic = async () => {
+    setFicLav(true);
+    try {
+      const r = await fetch("/.netlify/functions/fic", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${sessione() || ""}` }, body: JSON.stringify({ azione: "stato" }) });
+      const j = await r.json().catch(() => ({ ok: false, errore: "Risposta non valida" }));
+      setFicStato(j);
+      if (j.azienda) setConf((x) => x.map((c) => (c.chiave === "fic_company_id" ? { ...c, valore: String(j.azienda.id) } : c)));
+    } catch { setFicStato({ ok: false, errore: "Collegamento non riuscito." }); }
+    setFicLav(false);
+  };
 
   return (
     <div style={{ display: "grid", gap: 16, maxWidth: 980 }}>
@@ -1249,10 +1261,20 @@ function Impostazioni({ stato, sincronizza, lavoro, esitoSync }) {
         <div className="sec" style={{ display: "flex", justifyContent: "space-between", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
           <div>
             <h2>Fatture in Cloud</h2>
-            <div className="sub">{fic ? `Collegato all'azienda ${fic}. Si inseriscono solo bozze: l'invio allo SdI resta manuale.` : "Non ancora collegato. Servono il token di accesso e il sezionale deciso dal commercialista."}</div>
+            <div className="sub">{ficStato?.azienda ? `Collegato a «${ficStato.azienda.nome}». Per ora solo lettura: l'invio allo SdI lo approvi sempre tu.` : fic ? `Collegato all'azienda ${fic}.` : "Non ancora collegato."}</div>
+            {ficStato && !ficStato.ok && <div className="hint" style={{ color: "var(--warn)" }}>{ficStato.errore}</div>}
           </div>
-          <span className={"pill " + (fic ? "ok" : "warn")}>{fic ? "Collegato" : "Non collegato"}</span>
+          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+            <span className={"pill " + (ficStato?.collegato || fic ? "ok" : "warn")}>{ficStato?.collegato || fic ? "Collegato" : "Non collegato"}</span>
+            <button className="btn" disabled={ficLav} onClick={provaFic}>{ficLav ? "Verifico…" : "Verifica collegamento"}</button>
+          </div>
         </div>
+        {ficStato?.ultime?.length > 0 && (
+          <div className="sec">
+            <label className="lab">Ultime fatture lette da Fatture in Cloud</label>
+            {ficStato.ultime.map((f, i) => <div className="row" key={i}><span>{f.numero} · {dataIt(f.data)} · {f.cliente || "—"}</span><span>{euro(f.totale)}</span></div>)}
+          </div>
+        )}
       </div>
     </div>
   );
