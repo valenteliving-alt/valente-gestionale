@@ -49,8 +49,8 @@
 # App Fatturazione installabile sul telefono
 [[redirects]]
   from = "/fatturazione"
-  to = "/fatturazione.html"
-  status = 200
+  to = "https://valente-fatturazione.netlify.app/fatturazione"
+  status = 301
 
 [[redirects]]
   from = "/*"
