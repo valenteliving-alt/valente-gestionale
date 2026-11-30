@@ -4,9 +4,10 @@
 // Perché sta lato server: il token di Fatture in Cloud non può stare nel
 // frontend (il bundle è pubblico). Lo legge da una variabile d'ambiente.
 //
-// Variabili d'ambiente su Netlify:
-//   FIC_TOKEN                 token manuale creato da Fatture in Cloud
-//   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY (o VITE_SUPABASE_ANON_KEY)
+// Gira sul sito Netlify dell'app Fatturazione (staccato dal CRM).
+// Unica variabile d'ambiente: FIC_TOKEN (token creato da Fatture in Cloud).
+// Indirizzo e chiave pubblica di Supabase servono solo a verificare il login:
+// sono gli stessi già presenti nel codice dell'app, non sono segreti.
 //
 // Uso dal frontend (con la sessione dell'utente del CRM):
 //   POST /.netlify/functions/fic   { "azione": "stato" }
@@ -15,9 +16,8 @@
 // verrà aggiunto più avanti, sempre con conferma esplicita di Tommaso.
 
 const FIC = "https://api-v2.fattureincloud.it";
-const SB_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-const SB_SERVICE = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const SB_ANON = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || SB_SERVICE;
+const SB_URL = process.env.SUPABASE_URL || "https://heabtbdmwbjlgujsisor.supabase.co";
+const SB_ANON = process.env.SUPABASE_ANON_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhlYWJ0YmRtd2JqbGd1anNpc29yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAzMjA4NDgsImV4cCI6MjA5NTg5Njg0OH0.FRk1tARhQHylLjfhACorn6O_E7ommm47tBTfJHOVxAU";
 
 const risp = (statusCode, body) => ({ statusCode, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
@@ -36,15 +36,6 @@ async function fic(path) {
   return j;
 }
 
-async function salvaConfig(chiave, valore) {
-  if (!SB_SERVICE || !SB_URL) return;
-  await fetch(`${SB_URL}/rest/v1/fat_config?chiave=eq.${encodeURIComponent(chiave)}`, {
-    method: "PATCH",
-    headers: { apikey: SB_SERVICE, Authorization: `Bearer ${SB_SERVICE}`, "Content-Type": "application/json", Prefer: "return=minimal" },
-    body: JSON.stringify({ valore: String(valore), aggiornato_il: new Date().toISOString() }),
-  });
-}
-
 export const handler = async (event) => {
   if (event.httpMethod !== "POST") return risp(405, { ok: false, errore: "Usare POST" });
   if (!(await utenteValido(event))) return risp(401, { ok: false, errore: "Accesso al CRM richiesto." });
@@ -57,11 +48,10 @@ export const handler = async (event) => {
     if (body.azione === "stato") {
       const u = await fic("/user/companies");
       const aziende = (u?.data?.companies || []).map((c) => ({ id: c.id, nome: c.name, piva: c.vat_number || null }));
-      // Se c'è una sola azienda (o una con la nostra P.IVA) la registro come quella da usare.
+      // L'azienda da usare: quella con la nostra P.IVA, o l'unica presente. La salva l'app.
       const nostra = aziende.find((a) => String(a.piva || "").includes("02123860476")) || (aziende.length === 1 ? aziende[0] : null);
       let ultime = [];
       if (nostra) {
-        await salvaConfig("fic_company_id", nostra.id);
         const d = await fic(`/c/${nostra.id}/issued_documents?type=invoice&per_page=5&sort=-date&fieldset=basic`);
         ultime = (d?.data || []).map((x) => ({ numero: `${x.number ?? ""}${x.numeration ?? ""}`, data: x.date, cliente: x.entity?.name, totale: x.amount_gross }));
       }

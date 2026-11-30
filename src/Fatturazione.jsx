@@ -1213,7 +1213,7 @@ function Impostazioni({ stato, sincronizza, lavoro, esitoSync }) {
       const r = await fetch("/.netlify/functions/fic", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${sessione() || ""}` }, body: JSON.stringify({ azione: "stato" }) });
       const j = await r.json().catch(() => ({ ok: false, errore: "Risposta non valida" }));
       setFicStato(j);
-      if (j.azienda) setConf((x) => x.map((c) => (c.chiave === "fic_company_id" ? { ...c, valore: String(j.azienda.id) } : c)));
+      if (j.azienda && String(j.azienda.id) !== String(fic || "")) await salvaConf("fic_company_id", String(j.azienda.id));
     } catch { setFicStato({ ok: false, errore: "Collegamento non riuscito." }); }
     setFicLav(false);
   };
@@ -2601,7 +2601,8 @@ export default function Fatturazione() {
     setLavoro(true); setEsitoSync("Avviata, di solito servono un paio di minuti…");
     const prima = stato?.ultimo_sync;
     /* Dal file sul PC l'indirizzo relativo non esiste: si chiama il CRM online. */
-    const base = location.protocol === "file:" ? CRM_URL : "";
+    // La sincronizzazione Kross gira sul sito del CRM: l'app Fatturazione (sito suo o file) la chiama lì.
+    const base = location.host === new URL(CRM_URL).host ? "" : CRM_URL;
     try { await fetch(`${base}/.netlify/functions/kross-sync-background`, { method: "POST", mode: "no-cors" }); } catch { /* parte comunque */ }
     for (let i = 0; i < 40; i++) {
       await new Promise((r) => setTimeout(r, 6000));

@@ -1,0 +1,19 @@
+# Sito Netlify dell'app Fatturazione, staccato dal CRM.
+# Su Netlify: Base directory = app-fatturazione. Legge lo stesso database del CRM.
+[build]
+  command = "cd .. && npm ci && npx vite build --config vite.fatturazione.config.js"
+  publish = "dist"
+
+[functions]
+  directory = "functions"
+  node_bundler = "esbuild"
+
+[[redirects]]
+  from = "/"
+  to = "/fatturazione"
+  status = 301
+
+[[redirects]]
+  from = "/fatturazione"
+  to = "/fatturazione.html"
+  status = 200
