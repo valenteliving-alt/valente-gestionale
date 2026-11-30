@@ -1290,7 +1290,7 @@ const pct = (v) => (v == null || !isFinite(v) ? "—" : `${v.toFixed(1).replace(
 
 async function caricaEconomia() {
   const [pren, { app, team }, costi, compensi, conf, bollette] = await Promise.all([
-    leggiTutto("v_fat_prenotazione", "?select=id_reservation,id_room_type,mese_rendiconto,totale_ospite,ota,pulizie,prov_netta,quota_proprietario_lorda,tipo_gestione,costo_pulizia,base_meno_pulizie"),
+    leggiTutto("v_fat_prenotazione", "?select=id_reservation,id_room_type,mese_rendiconto,totale_ospite,ota,pulizie,alloggio,notti,prov_netta,quota_proprietario_lorda,tipo_gestione,costo_pulizia,base_meno_pulizie"),
     caricaAnagrafica(),
     leggi("fat_costi", "?select=*&order=categoria,voce"),
     leggi("fat_compensi", "?select=*&order=persona"),
@@ -1355,6 +1355,138 @@ function calcolaMargini(eco, periodo) {
     };
   });
   return righe;
+}
+
+/* Statistiche per appartamento, come il report di Kross, con il confronto tra pulizie pagate dagli ospiti e quanto ci costano. */
+const KIT_BIANCHERIA = 15;
+function Statistiche({ modello }) {
+  const [eco, setEco] = useState(null);
+  const [pulSingole, setPulSingole] = useState({});
+  const anno = String(new Date().getFullYear());
+  const [periodo, setPeriodo] = useState(anno);
+  const [ordine, setOrdine] = useState("costoPul");
+  useEffect(() => {
+    caricaEconomia().then(setEco);
+    leggiTutto("fat_pulizie", "?select=id_reservation,costo").then((x) => setPulSingole(Object.fromEntries(x.map((p) => [p.id_reservation, Number(p.costo)]))));
+  }, []);
+  const periodi = useMemo(() => {
+    const ms = [...new Set((eco?.pren || []).map((p) => p.mese_rendiconto).filter(Boolean))].sort().reverse();
+    return { anni: [...new Set([anno, ...ms.map((m) => m.slice(0, 4))])].sort().reverse(), ms };
+  }, [eco, anno]);
+
+  const righe = useMemo(() => {
+    if (!eco) return [];
+    const mesi = mesiDi(periodo);
+    const sub = modello === "sublocazione";
+    const giorni = mesi.reduce((t, m) => { const [y, mm] = m.split("-").map(Number); return t + new Date(y, mm, 0).getDate(); }, 0);
+    const personale = eco.costi.filter((k) => k.categoria === "personale" && (k.ripartisci_su || []).length);
+    // prenotazioni per appartamento e mese, per dividere lo stipendio in base alle pulizie fatte
+    const nPer = {};
+    eco.pren.forEach((p) => { if (mesi.includes(p.mese_rendiconto)) { const k = `${p.id_room_type}|${p.mese_rendiconto}`; nPer[k] = (nPer[k] || 0) + 1; } });
+    return eco.app.filter((a) => ((a.regola?.modello || a.tipo_gestione || "gestione") === "sublocazione") === sub && !chiusoApp(a)).map((a) => {
+      const reg = a.regola || {};
+      const ivaAll = reg.iva_alloggio != null ? Number(reg.iva_alloggio) : eco.ivaSub;
+      const mie = eco.pren.filter((p) => p.id_room_type === a.id_room_type && mesi.includes(p.mese_rendiconto));
+      const notti = mie.reduce((t, p) => t + (Number(p.notti) || 0), 0);
+      const room = mie.reduce((t, p) => t + (Number(p.alloggio) || 0), 0);
+      const extra = mie.reduce((t, p) => t + (Number(p.pulizie) || 0), 0);
+      const extraNetto = extra / (1 + (sub ? ivaAll : 22) / 100);
+      let costoPul = 0, senzaCosto = 0, extraCon = 0;
+      const netto = (p) => (Number(p.pulizie) || 0) / (1 + (sub ? ivaAll : 22) / 100);
+      if (reg.pulizie_dipendente) {
+        mesi.forEach((m) => {
+          const qui = nPer[`${a.id_room_type}|${m}`] || 0;
+          if (!qui) return;
+          const stip = personale.filter((k) => k.ripartisci_su.includes(a.id_room_type) && attivoNelMese(k, m));
+          if (!stip.length) { senzaCosto += qui; return; }
+          stip.forEach((k) => {
+            const tot = k.ripartisci_su.reduce((t, id) => t + (nPer[`${id}|${m}`] || 0), 0) || 1;
+            costoPul += (Number(k.importo_mensile) || 0) * qui / tot;
+          });
+          costoPul += qui * KIT_BIANCHERIA;
+          mie.filter((p) => p.mese_rendiconto === m).forEach((p) => { extraCon += netto(p); });
+        });
+      } else {
+        mie.forEach((p) => {
+          if (!sub && p.base_meno_pulizie) return; // la paga il proprietario
+          const c = pulSingole[p.id_reservation] ?? (p.costo_pulizia != null ? Number(p.costo_pulizia) : reg.costo_pulizia != null ? Number(reg.costo_pulizia) : null);
+          if (c == null) senzaCosto++; else { costoPul += c; extraCon += netto(p); }
+        });
+      }
+      const n = mie.length, conCosto = n - senzaCosto;
+      return {
+        a, n, notti, occ: giorni ? (notti / giorni) * 100 : null, room, extra, extraNetto, adr: notti ? room / notti : null,
+        costoPul, senzaCosto, medioPul: conCosto ? costoPul / conCosto : null, diffPul: conCosto ? extraCon - costoPul : null,
+        personale: !!reg.pulizie_dipendente,
+      };
+    }).filter((r) => r.n > 0)
+      .sort((x, y) => (ordine === "nome" ? x.a.nome_kross.localeCompare(y.a.nome_kross, "it") : (y[ordine] ?? -1e9) - (x[ordine] ?? -1e9)));
+  }, [eco, periodo, modello, ordine, pulSingole]);
+
+  if (!eco) return <Vuoto t="Preparo le statistiche…" />;
+  const tot = righe.reduce((t, r) => { ["n", "notti", "room", "extra", "extraNetto", "costoPul", "senzaCosto", "diffPul"].forEach((k) => { t[k] = (t[k] || 0) + (r[k] || 0); }); return t; }, {});
+  const conCostoTot = (tot.n || 0) - (tot.senzaCosto || 0);
+  const Th = ({ k, children }) => <th className="num" style={{ cursor: "pointer", color: ordine === k ? "var(--ink)" : undefined }} onClick={() => setOrdine(k)}>{children}{ordine === k ? " ↓" : ""}</th>;
+  const piu = (v) => v == null ? <span className="muted">—</span> : <span style={{ color: v < 0 ? "var(--err)" : "#16A34A", fontWeight: 600 }}>{v > 0 ? "+ " : ""}{euro(v)}</span>;
+
+  return (
+    <div style={{ display: "grid", gap: 16 }}>
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        <select value={periodo} onChange={(e) => setPeriodo(e.target.value)} style={{ width: 200 }}>
+          {periodi.anni.map((y) => <option key={y} value={y}>Anno {y}</option>)}
+          <option disabled>──────────</option>
+          {periodi.ms.map((m) => <option key={m} value={m}>{meseEsteso(m)}</option>)}
+        </select>
+        <span className="muted">Prenotazioni per mese di check-in. Occupazione = notti vendute su giorni del periodo.</span>
+      </div>
+
+      <div className="kpis">
+        <Kpi t="Prenotazioni" v={tot.n || 0} n={`${tot.notti || 0} notti`} />
+        <Kpi t="Pernottamenti (Room)" v={euro(tot.room)} n={tot.notti ? `prezzo medio ${euro(tot.room / tot.notti)} a notte` : null} />
+        <Kpi t="Pulizie pagate dagli ospiti" v={euro(tot.extra)} n={`senza IVA ${euro(tot.extraNetto)}`} />
+        <Kpi t="Costo pulizie" v={euro(tot.costoPul)} n={conCostoTot ? `in media ${euro(tot.costoPul / conCostoTot)} a pulizia` : null} />
+        <Kpi t="Pulizie: guadagno o perdita" v={euro(tot.diffPul)} tono={tot.diffPul < 0 ? "warn" : "ok"} n="solo sulle pulizie con costo inserito" />
+      </div>
+
+      {tot.senzaCosto > 0 && <div className="note warn"><Ico n="warn" />{tot.senzaCosto} pulizie senza costo inserito: il costo è sottostimato. Mettilo in Costi → Costi pulizia o sulla prenotazione.</div>}
+
+      <div className="card" style={{ overflow: "hidden" }}>
+        <div style={{ overflowX: "auto" }}>
+          <table>
+            <thead><tr>
+              <th style={{ cursor: "pointer" }} onClick={() => setOrdine("nome")}>Appartamento{ordine === "nome" ? " ↓" : ""}</th>
+              <Th k="n">Pren.</Th><Th k="notti">Notti</Th><Th k="occ">% occ.</Th><Th k="room">Room</Th><Th k="adr">ADR</Th>
+              <Th k="extra">Pulizie ospiti</Th><Th k="costoPul">Costo pulizie</Th><Th k="medioPul">A pulizia</Th><Th k="diffPul">Differenza</Th>
+            </tr></thead>
+            <tbody>
+              {righe.map((r) => (
+                <tr key={r.a.id_room_type}>
+                  <td><div style={{ fontWeight: 500 }}>{r.a.nome_kross}</div><div className="muted">{r.personale ? "pulizie: personale assunto + 15 € biancheria" : "pulizie: impresa"}</div></td>
+                  <td className="num">{r.n}</td>
+                  <td className="num">{r.notti}</td>
+                  <td className="num muted">{pct(r.occ)}</td>
+                  <td className="num">{euro(r.room)}</td>
+                  <td className="num">{r.adr != null ? euro(r.adr) : "—"}</td>
+                  <td className="num">{euro(r.extra)}<div className="muted" style={{ fontSize: 11 }}>senza IVA {euro(r.extraNetto)}</div></td>
+                  <td className="num">{euro(r.costoPul)}{r.senzaCosto > 0 && <div><span className="pill warn">{r.senzaCosto} senza costo</span></div>}</td>
+                  <td className="num">{r.medioPul != null ? euro(r.medioPul) : "—"}</td>
+                  <td className="num">{piu(r.diffPul)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot><tr>
+              <td style={{ fontWeight: 600 }}>Totale</td>
+              <td className="num">{tot.n || 0}</td><td className="num">{tot.notti || 0}</td><td></td>
+              <td className="num">{euro(tot.room)}</td><td className="num">{tot.notti ? euro(tot.room / tot.notti) : "—"}</td>
+              <td className="num">{euro(tot.extra)}</td><td className="num">{euro(tot.costoPul)}</td>
+              <td className="num">{conCostoTot ? euro(tot.costoPul / conCostoTot) : "—"}</td><td className="num">{piu(tot.diffPul || 0)}</td>
+            </tr></tfoot>
+          </table>
+        </div>
+      </div>
+      <div className="hint">Costo pulizie IVA esclusa. Personale assunto: lo stipendio del mese si divide sugli appartamenti in base alle pulizie fatte, più 15 € di biancheria a pulizia. Nelle gestioni non conta le pulizie pagate dal proprietario.</div>
+    </div>
+  );
 }
 
 function Margini({ modello }) {
@@ -2420,7 +2552,7 @@ const TEMI = {
   gestione: { acc: "#4F46E5", acc2: "#EEF2FF", nome: "Gestioni", desc: "Appartamenti dei proprietari · noi prendiamo la provvigione" },
   sublocazione: { acc: "#0F766E", acc2: "#E6F4F1", nome: "Sublocazioni", desc: "Appartamenti in affitto a noi · l'incasso è nostro" },
 };
-const TABS = [["panoramica", "Panoramica", "home"], ["prenotazioni", "Prenotazioni", "list"], ["rendiconto", "Rendiconto mensile", "doc"], ["margini", "Margini", "chart"], ["cassa", "Cassa", "euro"], ["appartamenti", "Appartamenti", "home"]];
+const TABS = [["panoramica", "Panoramica", "home"], ["prenotazioni", "Prenotazioni", "list"], ["rendiconto", "Rendiconto mensile", "doc"], ["margini", "Margini", "chart"], ["statistiche", "Statistiche", "list"], ["cassa", "Cassa", "euro"], ["appartamenti", "Appartamenti", "home"]];
 const TABS_ALTRO = [["persone", "Persone", "user"], ["costi", "Costi", "euro"], ["impostazioni", "Impostazioni", "gear"]];
 
 export default function Fatturazione() {
@@ -2488,6 +2620,7 @@ export default function Fatturazione() {
       {tab === "prenotazioni" && <Prenotazioni modello={modello} />}
       {tab === "appartamenti" && <Appartamenti modello={modello} apri={apri} />}
       {tab === "margini" && <Margini modello={modello} />}
+      {tab === "statistiche" && <Statistiche modello={modello} />}
       {tab === "cassa" && <Cassa />}
       {tab === "rendiconto" && <RendicontoMensile key={modello} modello={modello} />}
       {tab === "costi" && <div style={{ display: "grid", gap: 16 }}><CostiPulizia /><Costi modello={modello} /></div>}
