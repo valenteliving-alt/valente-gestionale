@@ -2178,6 +2178,74 @@ function Cassa() {
 }
 
 
+
+/* Costo che l'impresa ci fattura per ogni pulizia, tutti gli appartamenti in una tabella. */
+function CostiPulizia() {
+  const [righe, setRighe] = useState(null);
+  const [val, setVal] = useState({});
+  const [stato, setStato] = useState("");
+  const carica = useCallback(async () => {
+    const [k, r, pr] = await Promise.all([
+      leggi("kross_appartamenti", "?select=id_room_type,nome_kross,citta,tipo_gestione,proprieta_id&order=citta,nome_kross"),
+      leggi("fat_regole", "?select=id_room_type,costo_pulizia,pulizie_dipendente,modello"),
+      leggi("proprieta", "?select=id,stato,personale_pulizie"),
+    ]);
+    const reg = Object.fromEntries(r.map((x) => [x.id_room_type, x])), prop = Object.fromEntries(pr.map((x) => [x.id, x]));
+    const lista = k.map((a) => ({ ...a, reg: reg[a.id_room_type] || {}, prop: prop[a.proprieta_id] || {} }))
+      .filter((a) => !/eliminare/i.test(a.nome_kross) && String(a.prop.stato || "").toLowerCase() !== "inattivo");
+    setRighe(lista);
+    setVal(Object.fromEntries(lista.map((a) => [a.id_room_type, a.reg.costo_pulizia ?? ""])));
+  }, []);
+  useEffect(() => { carica(); }, [carica]);
+  if (!righe) return <Vuoto t="Carico gli appartamenti…" />;
+  const cambiati = righe.filter((a) => !a.reg.pulizie_dipendente && String(val[a.id_room_type] ?? "") !== String(a.reg.costo_pulizia ?? ""));
+  const mancano = righe.filter((a) => !a.reg.pulizie_dipendente && (val[a.id_room_type] === "" || val[a.id_room_type] == null)).length;
+  const salva = async () => {
+    setStato("salvo");
+    let ok = true;
+    for (const a of cambiati) {
+      const v = val[a.id_room_type] === "" ? null : Number(String(val[a.id_room_type]).replace(",", "."));
+      const corpo = { costo_pulizia: v, aggiornato_il: new Date().toISOString() };
+      const r = a.reg.id_room_type ? await aggiorna("fat_regole", `id_room_type=eq.${a.id_room_type}`, corpo)
+        : await inserisciOAggiorna("fat_regole", { id_room_type: a.id_room_type, modello: a.tipo_gestione || "gestione", ...corpo }, "id_room_type");
+      ok = ok && r;
+    }
+    setStato(ok ? "ok" : "err"); await carica();
+  };
+  return (
+    <div className="card" style={{ overflow: "hidden" }}>
+      <div style={{ padding: "16px 18px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", borderBottom: "1px solid var(--line)" }}>
+        <div>
+          <h2>Costo delle pulizie per appartamento</h2>
+          <div className="hint">Quanto l'impresa ci fattura per ogni pulizia, IVA esclusa. {mancano ? `Mancano ${mancano} appartamenti.` : "Tutti inseriti."}</div>
+        </div>
+        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          {stato === "ok" && <span className="pill ok">Salvato</span>}
+          {stato === "err" && <span className="pill err">Non tutto salvato</span>}
+          <button className="btn pri" disabled={!cambiati.length || stato === "salvo"} onClick={salva}>{stato === "salvo" ? "Salvo…" : `Salva${cambiati.length ? ` (${cambiati.length})` : ""}`}</button>
+        </div>
+      </div>
+      <div style={{ overflowX: "auto" }}>
+        <table>
+          <thead><tr><th>Appartamento</th><th>Città</th><th>Tipo</th><th>Chi pulisce</th><th className="num">€ a pulizia + IVA</th></tr></thead>
+          <tbody>
+            {righe.map((a) => (
+              <tr key={a.id_room_type} style={{ cursor: "default" }}>
+                <td style={{ fontWeight: 500 }}>{a.nome_kross}</td>
+                <td className="muted">{a.citta || "—"}</td>
+                <td><span className="pill" style={{ background: TEMI[(a.reg.modello || a.tipo_gestione || "gestione")]?.acc2, color: TEMI[(a.reg.modello || a.tipo_gestione || "gestione")]?.acc }}>{(a.reg.modello || a.tipo_gestione) === "sublocazione" ? "Sublocazione" : "Gestione"}</span></td>
+                <td className="muted">{a.reg.pulizie_dipendente ? "Personale assunto" : a.prop.personale_pulizie || "—"}</td>
+                <td className="num">{a.reg.pulizie_dipendente ? <span className="pill">stipendio</span> : (
+                  <input type="number" step="0.01" value={val[a.id_room_type] ?? ""} placeholder="—" onChange={(e) => { setVal((x) => ({ ...x, [a.id_room_type]: e.target.value })); setStato(""); }}
+                    style={{ width: 110, textAlign: "right", borderColor: val[a.id_room_type] === "" ? "#FCD34D" : undefined }} />)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
 /* ───────────── Panoramica: la prima cosa che si vede ───────────── */
 const MESI_BREVI = ["gen","feb","mar","apr","mag","giu","lug","ago","set","ott","nov","dic"];
 const chiusoApp = (a) => /eliminare/i.test(a.nome_kross || "") || String(a.prop?.stato || "").toLowerCase() === "inattivo";
@@ -2276,6 +2344,7 @@ function Panoramica({ modello, idsModello, vai }) {
             <div style={{ padding: "18px 18px 12px" }}>
               <h2>Salute degli appartamenti</h2>
               <div className="hint">{dati.salute.filter((x) => x.pct === 100).length} su {dati.salute.length} hanno tutti i dati per fatturare senza problemi. Clicca per completarli.</div>
+              <button className="btn" style={{ marginTop: 10 }} onClick={() => vai("costi")}>Inserisci i costi delle pulizie</button>
             </div>
             <div style={{ maxHeight: 340, overflow: "auto" }}>
               {dati.salute.map(({ a, c, pct }) => (
@@ -2386,7 +2455,7 @@ export default function Fatturazione() {
       {tab === "margini" && <Margini modello={modello} />}
       {tab === "cassa" && <Cassa />}
       {tab === "rendiconto" && <RendicontoMensile key={modello} modello={modello} />}
-      {tab === "costi" && <Costi modello={modello} />}
+      {tab === "costi" && <div style={{ display: "grid", gap: 16 }}><CostiPulizia /><Costi modello={modello} /></div>}
       {tab === "persone" && <PersoneTab />}
       {tab === "impostazioni" && <Impostazioni stato={stato} sincronizza={sincronizza} lavoro={lavoro} esitoSync={esitoSync} />}
     </div>
