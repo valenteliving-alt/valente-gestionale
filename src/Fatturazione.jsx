@@ -1226,6 +1226,20 @@ function Impostazioni({ stato, sincronizza, lavoro, esitoSync }) {
       </div>
 
       <div className="card">
+        <div className="sec">
+          <h2>Regole di fatturazione all'ospite</h2>
+          <div className="sub" style={{ marginBottom: 10 }}>Le regole decise finora. Quelle con «da confermare» vanno chiuse col commercialista.</div>
+          {[
+            ["Sublocazione", "Fattura per tutto quello che ha pagato l'ospite: pernottamento al 10%, pulizie al 22%. Il costo pulizia serve solo per i nostri margini."],
+            ["Gestione", "All'ospite fattura Valente Living: commissioni OTA, pulizie e provvigione. Valente fa da sostituto d'imposta su tutte le gestioni."],
+            ["Imposta di soggiorno", "Sempre su una riga separata, IVA 0%, natura «Esclusa ex art. 15» (N1). Sta nel totale del documento ma non nell'imponibile e non è un nostro ricavo."],
+            ["Importi", "Sempre sull'importo lordo pagato dall'ospite, non sul netto dopo le commissioni OTA."],
+            ["Da confermare", "Nelle gestioni, ora che fattura Valente all'ospite: stesso schema di righe e imposta di soggiorno esclusa art. 15."],
+          ].map(([k, v]) => <div className="row" key={k} style={{ alignItems: "flex-start", gap: 16 }}><span style={{ color: "var(--ink)", fontWeight: 600, minWidth: 150 }}>{k}</span><span style={{ textAlign: "left", flex: 1 }}>{v}</span></div>)}
+        </div>
+      </div>
+
+      <div className="card">
         <div className="sec"><h2>Parametri generali</h2><div className="sub">Valgono per tutti gli appartamenti, salvo diversa regola sulla scheda.</div></div>
         {!conf ? <Vuoto t="…" /> : conf.map((c) => <Parametro key={c.chiave} c={c} salva={salvaConf} />)}
       </div>
