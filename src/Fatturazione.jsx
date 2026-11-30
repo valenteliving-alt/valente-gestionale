@@ -448,7 +448,7 @@ function Prenotazioni({ modello }) {
           <table>
             <thead><tr>
               <th>Ospite</th><th>Appartamento</th><th>Soggiorno</th><th>Canale</th>
-              <th className="num">Pagato dall'ospite</th><th>Dove vanno i soldi</th><th className="num">Resta a Valente</th><th>Stato</th>
+              <th className="num">Pagato dall'ospite</th><th>Dove vanno i soldi</th><th className="num">Resta a Valente</th>{!sub && <th className="num">Al proprietario</th>}<th>Stato</th>
             </tr></thead>
             <tbody>
               {filtrate.slice(0, limite).map((r) => {
@@ -464,6 +464,7 @@ function Prenotazioni({ modello }) {
                     {(() => { const c = conto(r); const manca = c.pulizia == null && !c.personale && !c.aCaricoProprietario; return <>
                       <td><BarraSoldi r={r} c={c} /></td>
                       <td className="num" style={{ fontWeight: 600, color: c.resta < 0 ? "var(--err)" : "#15803D" }}>{euro(c.resta)}</td>
+                      {!sub && <td className="num" style={{ color: "#475569" }}>{euro(r.netto_proprietario != null ? r.netto_proprietario : r.quota_proprietario_lorda)}</td>}
                       <td>{nav ? <span className="pill warn">{nav} {nav === 1 ? "avviso" : "avvisi"}</span> : manca ? <span className="pill warn">pulizia da inserire</span> : <span className="pill ok">Pronta</span>}</td>
                     </>; })()}
                   </tr>
@@ -806,7 +807,7 @@ const nomeOwn = (o) => (o ? [o.nome, o.cognome].filter(Boolean).join(" ") : "");
 const DEFAULT_REGOLA = {
   modello: "gestione", commissione: null, commissione_iva_inclusa: true, base_calcolo: "alloggio_meno_ota",
   addebita_ota_al_proprietario: true, addebita_pulizie_al_proprietario: true, sostituto_imposta: null, cedolare_pct: 21,
-  chi_fattura_ospite: null, iva_alloggio: null, pulizie_iva_inclusa: true, attiva_fatturazione: false, confermata: false, note: null, agente_pct: null, pm_pct: null, base_meno_pulizie: false, costo_pulizia: null, pulizie_dipendente: false,
+  chi_fattura_ospite: "valente", iva_alloggio: null, pulizie_iva_inclusa: true, attiva_fatturazione: false, confermata: false, note: null, agente_pct: null, pm_pct: null, base_meno_pulizie: false, costo_pulizia: null, pulizie_dipendente: false,
 };
 const statoRegola = (r) => (r.attiva_fatturazione ? ["ok", "Attiva"] : r.confermata ? ["acc", "Confermata"] : ["warn", "Da confermare"]);
 const triVal = (v) => (v === null || v === undefined ? "" : String(v));
