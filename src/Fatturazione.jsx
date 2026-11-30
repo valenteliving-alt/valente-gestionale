@@ -805,7 +805,7 @@ async function caricaAnagrafica() {
 const nomeOwn = (o) => (o ? [o.nome, o.cognome].filter(Boolean).join(" ") : "");
 
 const DEFAULT_REGOLA = {
-  modello: "gestione", commissione: null, commissione_iva_inclusa: true, base_calcolo: "alloggio_meno_ota",
+  modello: "gestione", commissione: null, commissione_iva_inclusa: true, commissione_mandato: null, commissione_mandato_iva_inclusa: true, base_calcolo: "alloggio_meno_ota",
   addebita_ota_al_proprietario: true, addebita_pulizie_al_proprietario: true, sostituto_imposta: true, cedolare_pct: 21,
   chi_fattura_ospite: "valente", iva_alloggio: null, pulizie_iva_inclusa: true, attiva_fatturazione: false, confermata: false, note: null, agente_pct: null, pm_pct: null, base_meno_pulizie: false, costo_pulizia: null, pulizie_dipendente: false,
 };
@@ -966,6 +966,7 @@ function SchedaRegola({ a, team, salvato, proprietaLibere = [] }) {
     setLavoro(true);
     const corpo = {
       id_room_type: a.id_room_type, modello: b.modello, commissione: num(b.commissione), commissione_iva_inclusa: !!b.commissione_iva_inclusa,
+      commissione_mandato: num(b.commissione_mandato), commissione_mandato_iva_inclusa: b.commissione_mandato_iva_inclusa !== false,
       base_calcolo: b.base_calcolo, addebita_ota_al_proprietario: !!b.addebita_ota_al_proprietario,
       addebita_pulizie_al_proprietario: !!b.addebita_pulizie_al_proprietario, sostituto_imposta: b.sostituto_imposta,
       cedolare_pct: num(b.cedolare_pct), chi_fattura_ospite: b.chi_fattura_ospite || null, iva_alloggio: num(b.iva_alloggio),
@@ -1074,8 +1075,27 @@ function SchedaRegola({ a, team, salvato, proprietaLibere = [] }) {
             )}
           </>}
           {b.modello !== "sublocazione" && <>
-          <Campo l="Commissione (%)"><input type="number" step="0.01" value={b.commissione ?? ""} onChange={(e) => set("commissione", e.target.value)} placeholder="es. 20" /></Campo>
-          <Campo l="La commissione comprende l'IVA"><SiNo v={b.commissione_iva_inclusa} onChange={(x) => set("commissione_iva_inclusa", x)} si="Sì, IVA inclusa" no="No, IVA in aggiunta" /></Campo>
+          <Campo l="Provvigione scritta nel mandato (%)" h="Quella firmata dal proprietario. Serve solo da riferimento.">
+            <input type="number" step="0.01" value={b.commissione_mandato ?? ""} onChange={(e) => set("commissione_mandato", e.target.value)} placeholder="es. 22" />
+          </Campo>
+          <Campo l="Nel mandato è"><SiNo v={b.commissione_mandato_iva_inclusa !== false} onChange={(x) => set("commissione_mandato_iva_inclusa", x)} si="IVA inclusa" no="+ IVA" /></Campo>
+          <Campo l="Provvigione applicata da Valente Living (%)" h="Quella che usi davvero nei conti e nei rendiconti (anche scontata).">
+            <input type="number" step="0.01" value={b.commissione ?? ""} onChange={(e) => set("commissione", e.target.value)} placeholder="es. 20" />
+          </Campo>
+          <Campo l="Quella applicata è"><SiNo v={b.commissione_iva_inclusa} onChange={(x) => set("commissione_iva_inclusa", x)} si="IVA inclusa" no="+ IVA" /></Campo>
+          {(() => {
+            const lordo = (v, inc) => (v === "" || v == null ? null : Number(v) * (inc === false ? 1.22 : 1));
+            const m = lordo(b.commissione_mandato, b.commissione_mandato_iva_inclusa), ap = lordo(b.commissione, b.commissione_iva_inclusa);
+            if (m == null || ap == null) return null;
+            const d = Math.round((m - ap) * 100) / 100, f = (x) => String(Math.round(x * 100) / 100).replace(".", ",");
+            return (
+              <div className={"note " + (Math.abs(d) < 0.05 ? "" : d > 0 ? "warn" : "")} style={{ gridColumn: "1 / -1" }}>
+                {Math.abs(d) < 0.05 ? `Applichi la provvigione del mandato (${f(m)}% IVA inclusa).`
+                  : d > 0 ? `Sconto di ${f(d)} punti: mandato ${f(m)}%, applicata ${f(ap)}% (entrambe IVA inclusa).`
+                  : `Attenzione: applichi ${f(ap)}%, più del mandato (${f(m)}%, IVA inclusa).`}
+              </div>
+            );
+          })()}
           <Campo l="Base di calcolo" h="Su cosa si applica la commissione.">
             <select value={b.base_calcolo} onChange={(e) => set("base_calcolo", e.target.value)}>
               <option value="alloggio_meno_ota">Alloggio meno commissione OTA</option><option value="alloggio_lordo">Alloggio lordo</option><option value="lordo_ospite">Totale pagato dall'ospite</option>
@@ -2262,7 +2282,8 @@ function saluteApp(a, affitti) {
   add(a.cin, "CIN");
   if (sub) add(affitti.has(a.id_room_type), "Affitto al proprietario");
   else {
-    add(r?.commissione != null, "Commissione di Valente");
+    add(r?.commissione_mandato != null, "Provvigione del mandato");
+    add(r?.commissione != null, "Provvigione applicata da Valente");
     add(a.own, "Proprietario");
     add(a.own?.codice_fiscale, "Codice fiscale / P.IVA del proprietario");
     add(a.own?.indirizzo && a.own?.citta, "Indirizzo del proprietario");
