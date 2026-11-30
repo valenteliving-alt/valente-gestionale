@@ -569,6 +569,7 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
               </span>
             </div>
             {statoPul === "err" && <div className="hint" style={{ color: "var(--err)" }}>Salvataggio non riuscito.</div>}
+            {sub && <div className="hint">La fattura all'ospite si fa per tutto quello che ha pagato ({euro((Number(r.alloggio) || 0) + (Number(r.pulizie) || 0))}, pulizie comprese). Il costo pulizia serve solo a noi per i margini.</div>}
             {!sub && r.base_meno_pulizie && <div className="row"><span>Pulizia tolta dalla base, con IVA <span className="muted">(a carico del proprietario)</span></span><span>{r.costo_pulizia_lordo != null ? `− ${euro(r.costo_pulizia_lordo)}` : <span className="pill warn">manca il costo</span>}</span></div>}
             {!sub && <div className="row"><span style={{ color: "var(--ink)" }}>Base di calcolo</span><span>{euro(r.base_importo)}</span></div>}
             {!sub && <>
