@@ -781,13 +781,14 @@ function SchedaSoloCrm({ a, krossLiberi, salvato }) {
 
 /* Anagrafica: appartamenti Kross + proprietà CRM (agente, property manager) + proprietario + regola. */
 async function caricaAnagrafica() {
-  const [k, r, pr, ow, co] = await Promise.all([
+  const [k0, r, pr, ow, co] = await Promise.all([
     leggi("kross_appartamenti", "?select=id_room_type,nome_kross,citta,provincia,indirizzo,cin,tipo_gestione,proprieta_id&order=nome_kross"),
     leggi("fat_regole", "?select=*"),
     leggi("proprieta", "?select=id,nome,agente,gestore_interno,proprietario_id,indirizzo,citta,stato,tipo_contratto,commissione&order=nome"),
     leggi("proprietari", "?select=id,nome,cognome,codice_fiscale,email,telefono,pec,indirizzo,citta"),
     leggi("collaboratori", "?select=nome,ruolo,attivo&order=nome"),
   ]);
+  const k = k0.filter((a) => !/eliminare/i.test(a.nome_kross || ""));   // tipologie Kross da buttare
   const reg = Object.fromEntries(r.map((x) => [x.id_room_type, x]));
   const prop = Object.fromEntries(pr.map((x) => [x.id, x]));
   const own = Object.fromEntries(ow.map((x) => [x.id, x]));
@@ -1955,7 +1956,7 @@ function Persone({ ruolo }) {
       leggiTutto("v_fat_prenotazione", `?select=id_room_type,mese_rendiconto,prov_netta&mese_rendiconto=like.${anno}-*`),
       leggi("fat_compensi", "?select=*"),
     ]);
-    setDati({ app, team, soloCrm, pren, compensi });
+    setDati({ app: app.filter((a) => !chiusoApp(a)), team, soloCrm, pren, compensi });
   }, [anno]);
   useEffect(() => { carica(); }, [carica]);
 
@@ -1973,7 +1974,7 @@ function Persone({ ruolo }) {
         return s + prov * pct / 100;
       }, 0);
       return { nome, n: mie.length, maturato, comp, nelTeam: dati.team.some((t) => t.nome.toLowerCase() === nome.toLowerCase()) };
-    });
+    }).filter((x) => x.n > 0 || x.comp);
   }, [dati]);
   useEffect(() => { if (!sel && agenti.length) setSel(agenti[0].nome); }, [agenti, sel]);
 
