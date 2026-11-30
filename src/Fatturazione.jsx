@@ -245,11 +245,9 @@ function contoPrenotazione(r, a, costoPulizia, ivaSub = 10, pctPmGenerale = 0) {
   return { sub, ricavo, pulizieNoi, agente, agPct, pm, pmPct, pulizia: pul, personale: !!reg.pulizie_dipendente, aCaricoProprietario, resta: ricavo - agente - pm - pulNoi };
 }
 
-/* ───────────────────────────── Prenotazioni ───────────────────────────── */
-
-function Prenotazioni({ modello }) {
-  const sub = modello === "sublocazione";
-  const [ana, setAna] = useState({});
+/* Dati comuni a Prenotazioni e Panoramica: anagrafica, costi pulizia, parametri. */
+function useBasi() {
+  const [ana, setAna] = useState(null);
   const [pul, setPul] = useState({});
   const [cfg, setCfg] = useState({ ivaSub: 10, comp: {} });
   const caricaPulizie = useCallback(() => leggiTutto("fat_pulizie", "?select=id_reservation,costo").then((x) => setPul(Object.fromEntries(x.map((p) => [p.id_reservation, Number(p.costo)])))), []);
@@ -262,16 +260,78 @@ function Prenotazioni({ modello }) {
     }));
   }, [caricaPulizie]);
   const conto = useCallback((r) => {
-    const a = ana[r.id_room_type];
+    const a = (ana || {})[r.id_room_type];
     const pmGen = Number(cfg.comp[String(a?.prop?.gestore_interno || "").trim().toLowerCase()]?.pct_provvigione) || 0;
     return contoPrenotazione(r, a, pul[r.id_reservation], cfg.ivaSub, pmGen);
   }, [ana, pul, cfg]);
+  return { ana: ana || {}, pronto: !!ana, pul, caricaPulizie, conto };
+}
+
+/* Dove vanno i soldi pagati dall'ospite: una barra a colori per prenotazione. */
+const SOLDI = [
+  ["valente", "Valente", "#16A34A"], ["pm", "Property manager", "#EAB308"], ["agente", "Agente", "#8B5CF6"],
+  ["pulizia", "Pulizie", "#0EA5E9"], ["ota", "Portale (Airbnb/Booking)", "#F97316"], ["tasse", "Tasse (IVA, cedolare)", "#BE185D"],
+  ["proprietario", "Proprietario", "#94A3B8"],
+];
+function scomponi(r, c) {
+  const n = (x) => Number(x) || 0;
+  const tot = n(r.totale_ospite);
+  let s;
+  if (c.sub) {
+    const ota = n(r.ota);
+    s = { ota, tasse: Math.max(tot - c.ricavo - ota, 0), pulizia: c.pulizia || 0, pm: c.pm, agente: 0, proprietario: 0 };
+  } else {
+    const ivaPul = c.pulizieNoi > 0 ? n(r.pulizie) - c.pulizieNoi : 0;
+    const netto = r.netto_proprietario != null ? n(r.netto_proprietario) : n(r.quota_proprietario_lorda) - n(r.cedolare);
+    s = { ota: n(r.ota) + n(r.ota_iva), proprietario: netto, tasse: n(r.cedolare) + n(r.prov_iva) + ivaPul,
+      pulizia: c.aCaricoProprietario ? n(r.costo_pulizia_lordo) : (c.pulizia || 0), agente: c.agente, pm: c.pm };
+  }
+  s.valente = c.resta;
+  return { tot, s };
+}
+function BarraSoldi({ r, c, grande }) {
+  const { tot, s } = scomponi(r, c);
+  const pos = SOLDI.map(([k, t, col]) => [k, t, col, Math.max(s[k] || 0, 0)]).filter((x) => x[3] > 0.005);
+  const somma = pos.reduce((t, x) => t + x[3], 0) || 1;
+  const barra = (
+    <div style={{ display: "flex", height: grande ? 16 : 8, borderRadius: 99, overflow: "hidden", background: "var(--line2)", width: grande ? "100%" : 140, minWidth: grande ? 0 : 140 }}>
+      {pos.map(([k, t, col, v]) => <div key={k} title={`${t}: ${euro(v)}`} style={{ width: `${(v / somma) * 100}%`, background: col }} />)}
+    </div>
+  );
+  if (!grande) return barra;
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      {barra}
+      <div style={{ display: "grid", gap: 2 }}>
+        {SOLDI.map(([k, t, col]) => {
+          const v = s[k] || 0;
+          if (Math.abs(v) < 0.005) return null;
+          return (
+            <div key={k} className="row" style={{ alignItems: "center" }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 8, color: "var(--ink2)" }}><span className="dot" style={{ background: col, width: 10, height: 10, borderRadius: 3 }} />{t}</span>
+              <span style={{ fontWeight: k === "valente" ? 650 : 400, color: k === "valente" ? (v < 0 ? "var(--err)" : "#15803D") : undefined }}>
+                {euro(v)} <span className="muted" style={{ marginLeft: 6 }}>{tot ? `${Math.round((v / tot) * 100)}%` : ""}</span></span>
+            </div>
+          );
+        })}
+        <div className="row tot"><span style={{ color: "var(--ink)" }}>Pagato dall'ospite</span><span>{euro(tot)}</span></div>
+      </div>
+    </div>
+  );
+}
+
+/* ───────────────────────────── Prenotazioni ───────────────────────────── */
+
+function Prenotazioni({ modello }) {
+  const sub = modello === "sublocazione";
+  const { ana, pul, caricaPulizie, conto } = useBasi();
   const [righe, setRighe] = useState(null);
   const [cerca, setCerca] = useState("");
   const [mese, setMese] = useState("");
   const [filtro, setFiltro] = useState("tutte");
   const [aperta, setAperta] = useState(null);
   const [limite, setLimite] = useState(100);
+  const [mostraFiltri, setMostraFiltri] = useState(false);
   const VUOTI = { app: "", canale: "", pm: "", agente: "", own: "", dal: "", al: "", quando: "", fatt: "", minimo: "", ordine: "arrivo_desc" };
   const [f, setF] = useState(VUOTI);
   const sf = (k, v) => setF((x) => ({ ...x, [k]: v }));
@@ -362,11 +422,12 @@ function Prenotazioni({ modello }) {
             <option value="">Tutti i mesi</option>
             {mesi.map((m) => <option key={m} value={m}>{meseEsteso(m)}</option>)}
           </select>
+          <button className="btn" onClick={() => setMostraFiltri((x) => !x)}>{mostraFiltri ? "Nascondi filtri" : "Filtri"}{nFiltri ? ` (${nFiltri})` : ""}</button>
           <div className="seg" style={{ marginLeft: "auto" }}>
             {[["tutte", "Tutte"], ["avvisi", "Con avvisi"], ["pronte", "Pronte"]].map(([k, t]) => <button key={k} className={filtro === k ? "on" : ""} onClick={() => setFiltro(k)}>{t}</button>)}
           </div>
         </div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: 10, padding: "12px 14px", borderBottom: "1px solid var(--line)", background: "#FAFAFB" }}>
+        {mostraFiltri && <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: 10, padding: "12px 14px", borderBottom: "1px solid var(--line)", background: "#FAFAFB" }}>
           {[["app", "Appartamento", "Tutti"], ["own", "Proprietario", "Tutti"], ["pm", "Property manager", "Tutti"], ["agente", "Agente", "Tutti"], ["canale", "Canale", "Tutti"]].map(([k, l, t]) => (
             <Campo key={k} l={l}><select value={f[k]} onChange={(e) => sf(k, e.target.value)}><option value="">{t}</option>{scelte[k].map((v) => <option key={v} value={v}>{k === "canale" ? canale(v)[1] : v}</option>)}</select></Campo>
           ))}
@@ -382,12 +443,12 @@ function Prenotazioni({ modello }) {
             <button className="btn" disabled={!nFiltri} onClick={() => { setF(VUOTI); setMese(""); setFiltro("tutte"); setCerca(""); }} style={{ width: "100%", justifyContent: "center", height: 37 }}>
               Azzera filtri{nFiltri ? ` (${nFiltri})` : ""}</button>
           </div>
-        </div>
+        </div>}
         <div style={{ overflowX: "auto" }}>
           <table>
             <thead><tr>
               <th>Ospite</th><th>Appartamento</th><th>Soggiorno</th><th>Canale</th>
-              <th className="num">Totale ospite</th>{sub ? <><th className="num">Commissione OTA</th></> : <><th className="num">Provvigione</th><th className="num">Al proprietario</th></>}<th className="num">Costo pulizia</th><th className="num">Resta a Valente</th><th>Stato</th>
+              <th className="num">Pagato dall'ospite</th><th>Dove vanno i soldi</th><th className="num">Resta a Valente</th><th>Stato</th>
             </tr></thead>
             <tbody>
               {filtrate.slice(0, limite).map((r) => {
@@ -400,17 +461,11 @@ function Prenotazioni({ modello }) {
                     <td style={{ whiteSpace: "nowrap" }}><div>{dataBreve(r.arrivo)} – {dataBreve(r.partenza)}</div><div className="muted">{r.notti} notti</div></td>
                     <td><span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}><span className="dot" style={{ background: col }} />{can}</span></td>
                     <td className="num">{euro(r.totale_ospite)}</td>
-                    {sub ? <>
-                      <td className="num">{euro(r.ota)}</td>
-                    </> : <>
-                      <td className="num">{euro(r.prov_netta)}</td>
-                      <td className="num">{euro(r.quota_proprietario_lorda)}</td>
-                    </>}
-                    {(() => { const c = conto(r); return <>
-                      <td className="num">{c.personale ? <span className="pill">personale</span> : c.pulizia == null ? <span className="pill warn">manca</span> : euro(c.pulizia)}</td>
-                      <td className="num" style={{ fontWeight: 600, color: c.resta < 0 ? "var(--err)" : undefined }}>{euro(c.resta)}</td>
+                    {(() => { const c = conto(r); const manca = c.pulizia == null && !c.personale && !c.aCaricoProprietario; return <>
+                      <td><BarraSoldi r={r} c={c} /></td>
+                      <td className="num" style={{ fontWeight: 600, color: c.resta < 0 ? "var(--err)" : "#15803D" }}>{euro(c.resta)}</td>
+                      <td>{nav ? <span className="pill warn">{nav} {nav === 1 ? "avviso" : "avvisi"}</span> : manca ? <span className="pill warn">pulizia da inserire</span> : <span className="pill ok">Pronta</span>}</td>
                     </>; })()}
-                    <td>{nav ? <span className="pill warn">{nav} {nav === 1 ? "avviso" : "avvisi"}</span> : <span className="pill ok">Pronta</span>}</td>
                   </tr>
                 );
               })}
@@ -465,6 +520,11 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
           {(r.avvisi || []).length > 0 && (
             <div className="sec"><div className="note warn"><Ico n="warn" /><div>{r.avvisi.map((a, i) => <div key={i}>{a}</div>)}</div></div></div>
           )}
+          <div className="sec">
+            <h2 style={{ marginBottom: 10 }}>Dove vanno i soldi</h2>
+            {conto && <BarraSoldi r={r} c={conto} grande />}
+            <div className="hint">Verde è quello che resta a Valente, prima dei costi fissi del mese.</div>
+          </div>
           <div className="sec">
             <h2 style={{ marginBottom: 6 }}>Persone</h2>
             {!a?.prop ? <div className="note warn"><Ico n="warn" />Appartamento non collegato a una proprietà del CRM.</div> : <>
@@ -752,7 +812,7 @@ const statoRegola = (r) => (r.attiva_fatturazione ? ["ok", "Attiva"] : r.conferm
 const triVal = (v) => (v === null || v === undefined ? "" : String(v));
 const triOut = (s) => (s === "" ? null : s === "true");
 
-function Appartamenti({ modello }) {
+function Appartamenti({ modello, apri }) {
   const [app, setApp] = useState(null);
   const [cerca, setCerca] = useState("");
   const [filtro, setFiltro] = useState("tutti");
@@ -769,6 +829,7 @@ function Appartamenti({ modello }) {
   }, []);
   const chiave = (a) => (a.soloCrm ? `p${a.prop.id}` : `k${a.id_room_type}`);
   useEffect(() => { carica(); }, [carica]);
+  useEffect(() => { if (apri) setSel(`k${apri}`); }, [apri]);
 
   const elenco = useMemo(() => {
     const q = cerca.trim().toLowerCase();
@@ -2115,10 +2176,152 @@ function Cassa() {
   );
 }
 
-const TABS = [["prenotazioni", "Prenotazioni", "list"], ["rendiconto", "Rendiconto mensile", "doc"], ["margini", "Margini", "chart"], ["cassa", "Cassa", "euro"], ["planner", "Planner", "cal"], ["appartamenti", "Appartamenti e criteri", "home"], ["pm", "Property manager", "user"], ["agenti", "Agenti", "user"], ["costi", "Costi e compensi", "euro"], ["impostazioni", "Impostazioni", "gear"]];
+
+/* ───────────── Panoramica: la prima cosa che si vede ───────────── */
+const MESI_BREVI = ["gen","feb","mar","apr","mag","giu","lug","ago","set","ott","nov","dic"];
+const chiusoApp = (a) => /eliminare/i.test(a.nome_kross || "") || String(a.prop?.stato || "").toLowerCase() === "inattivo";
+
+function saluteApp(a, affitti) {
+  const r = a.regola;
+  const sub = (r?.modello || a.tipo_gestione || "gestione") === "sublocazione";
+  const v = [];
+  const add = (ok, t) => v.push({ ok: !!ok, t });
+  add(a.prop, "Collegato a un appartamento del CRM");
+  add(r?.confermata, "Regola di fatturazione confermata");
+  add(r?.costo_pulizia != null || r?.pulizie_dipendente, "Costo delle pulizie");
+  add(a.prop?.gestore_interno, "Property manager");
+  add(a.cin, "CIN");
+  if (sub) add(affitti.has(a.id_room_type), "Affitto al proprietario");
+  else {
+    add(r?.commissione != null, "Commissione di Valente");
+    add(a.own, "Proprietario");
+    add(a.own?.codice_fiscale, "Codice fiscale / P.IVA del proprietario");
+    add(a.own?.indirizzo && a.own?.citta, "Indirizzo del proprietario");
+    add(a.own?.email, "Email del proprietario");
+    add(!a.prop?.agente || r?.agente_pct != null, "Quota dell'agente");
+    add(r?.sostituto_imposta != null, "Sostituto d'imposta (col commercialista)");
+  }
+  return v;
+}
+
+function GraficoMesi({ dati }) {
+  const max = Math.max(1, ...dati.map((d) => Math.abs(d.v)));
+  const W = 640, H = 190, pad = 22, bw = (W - pad * 2) / dati.length;
+  return (
+    <svg viewBox={`0 0 ${W} ${H + 34}`} style={{ width: "100%", height: "auto", display: "block" }}>
+      <line x1={pad} x2={W - pad} y1={H} y2={H} stroke="#E5E7EB" />
+      {dati.map((d, i) => {
+        const h = (Math.abs(d.v) / max) * (H - 26);
+        const x = pad + i * bw + bw * 0.18, w = bw * 0.64;
+        const col = d.v < 0 ? "#DC2626" : d.futuro ? "#BBF7D0" : d.corrente ? "#15803D" : "#22C55E";
+        return (
+          <g key={d.m}>
+            <title>{`${meseEsteso(d.m)}: ${euro(d.v)}${d.futuro ? " (solo prenotazioni già fatte)" : ""}`}</title>
+            <rect x={x} y={H - h} width={w} height={h} rx="4" fill={col} />
+            {d.v !== 0 && <text x={x + w / 2} y={H - h - 6} textAnchor="middle" fontSize="10" fill="#64748B">{Math.round(d.v / 100) / 10}k</text>}
+            <text x={x + w / 2} y={H + 16} textAnchor="middle" fontSize="11" fill={d.corrente ? "#0F172A" : "#94A3B8"} fontWeight={d.corrente ? 600 : 400}>{MESI_BREVI[Number(d.m.slice(5)) - 1]}</text>
+            {d.m.endsWith("-01") && <text x={x + w / 2} y={H + 30} textAnchor="middle" fontSize="10" fill="#94A3B8">{d.m.slice(0, 4)}</text>}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function Panoramica({ modello, idsModello, vai }) {
+  const { ana, pronto, conto } = useBasi();
+  const [righe, setRighe] = useState(null);
+  const [affitti, setAffitti] = useState(new Set());
+  const oggi = new Date();
+  const mOggi = `${oggi.getFullYear()}-${String(oggi.getMonth() + 1).padStart(2, "0")}`;
+  useEffect(() => {
+    const da = new Date(oggi.getFullYear(), oggi.getMonth() - 11, 1);
+    leggiTutto("v_fat_prenotazione", `?select=*&arrivo=gte.${da.getFullYear()}-${String(da.getMonth() + 1).padStart(2, "0")}-01`).then(setRighe);
+    leggi("fat_costi", "?select=id_room_type&categoria=eq.affitto&attivo=eq.true").then((x) => setAffitti(new Set(x.map((k) => k.id_room_type))));
+  }, []); // eslint-disable-line
+
+  const dati = useMemo(() => {
+    if (!righe || !pronto) return null;
+    const mie = righe.filter((r) => (r.tipo_gestione || "gestione") === modello);
+    const mesi = Array.from({ length: 15 }, (_, i) => { const d = new Date(oggi.getFullYear(), oggi.getMonth() - 11 + i, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; });
+    const per = Object.fromEntries(mesi.map((m) => [m, { v: 0, ospite: 0, n: 0, notti: 0 }]));
+    mie.forEach((r) => { const x = per[r.mese_rendiconto]; if (!x) return; x.v += conto(r).resta; x.ospite += Number(r.totale_ospite) || 0; x.n += 1; x.notti += Number(r.notti) || 0; });
+    const nApp = Object.values(ana).filter((a) => (a.regola?.modello || a.tipo_gestione || "gestione") === modello && !chiusoApp(a)).length;
+    const giorni = new Date(oggi.getFullYear(), oggi.getMonth() + 1, 0).getDate();
+    const cur = per[mOggi] || { v: 0, ospite: 0, n: 0, notti: 0 };
+    const salute = Object.values(ana).filter((a) => (a.regola?.modello || a.tipo_gestione || "gestione") === modello && !chiusoApp(a))
+      .map((a) => { const c = saluteApp(a, affitti); const ok = c.filter((x) => x.ok).length; return { a, c, ok, pct: Math.round((ok / c.length) * 100) }; })
+      .sort((x, y) => x.pct - y.pct || x.a.nome_kross.localeCompare(y.a.nome_kross, "it"));
+    return { grafico: mesi.map((m) => ({ m, v: per[m].v, corrente: m === mOggi, futuro: m > mOggi })), cur, occ: nApp ? Math.round((cur.notti / (nApp * giorni)) * 100) : 0, nApp, salute };
+  }, [righe, pronto, ana, conto, modello, affitti]); // eslint-disable-line
+
+  return (
+    <div style={{ display: "grid", gap: 16 }}>
+      <div className="card" style={{ padding: 16 }}><Planner compatto soloAppartamenti={idsModello} /></div>
+      {!dati ? <Vuoto t="Preparo la panoramica…" /> : <>
+        <div className="kpis">
+          <Kpi t={`Prenotazioni di ${MESI[oggi.getMonth()]}`} v={dati.cur.n} n={`${dati.cur.notti} notti`} />
+          <Kpi t="Occupazione del mese" v={`${dati.occ}%`} n={`su ${dati.nApp} appartamenti`} />
+          <Kpi t="Pagato dagli ospiti" v={euro(dati.cur.ospite)} n="check-in del mese" />
+          <Kpi t="Resta a Valente" v={euro(dati.cur.v)} tono={dati.cur.v < 0 ? "warn" : "ok"} n="prima dei costi fissi" />
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 16, alignItems: "start" }}>
+          <div className="card" style={{ padding: 18 }}>
+            <h2>Quanto resta a Valente, mese per mese</h2>
+            <div className="hint" style={{ marginBottom: 10 }}>Per mese di check-in, prima dei costi fissi. In chiaro i mesi futuri: contano solo le prenotazioni già fatte.</div>
+            <GraficoMesi dati={dati.grafico} />
+          </div>
+          <div className="card" style={{ overflow: "hidden" }}>
+            <div style={{ padding: "18px 18px 12px" }}>
+              <h2>Salute degli appartamenti</h2>
+              <div className="hint">{dati.salute.filter((x) => x.pct === 100).length} su {dati.salute.length} hanno tutti i dati per fatturare senza problemi. Clicca per completarli.</div>
+            </div>
+            <div style={{ maxHeight: 340, overflow: "auto" }}>
+              {dati.salute.map(({ a, c, pct }) => (
+                <div key={a.id_room_type} className="aitem" onClick={() => vai("appartamenti", a.id_room_type)} style={{ alignItems: "flex-start" }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                      <span style={{ fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{a.nome_kross}</span>
+                      <span style={{ fontWeight: 600, color: pct === 100 ? "#15803D" : pct >= 70 ? "var(--warn)" : "var(--err)" }}>{pct}%</span>
+                    </div>
+                    <div style={{ height: 5, borderRadius: 9, background: "var(--line2)", margin: "6px 0" }}>
+                      <div style={{ width: `${pct}%`, height: "100%", borderRadius: 9, background: pct === 100 ? "#22C55E" : pct >= 70 ? "#F59E0B" : "#EF4444" }} />
+                    </div>
+                    {pct < 100 && <div className="muted">Manca: {c.filter((x) => !x.ok).map((x) => x.t.toLowerCase()).join(", ")}</div>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </>}
+    </div>
+  );
+}
+
+function PersoneTab() {
+  const [r, setR] = useState("pm");
+  return (
+    <div style={{ display: "grid", gap: 14 }}>
+      <div className="seg" style={{ justifySelf: "start" }}>
+        {[["pm", "Property manager"], ["agente", "Agenti"]].map(([k, t]) => <button key={k} className={r === k ? "on" : ""} onClick={() => setR(k)}>{t}</button>)}
+      </div>
+      <Persone key={r} ruolo={r} />
+    </div>
+  );
+}
+
+const TEMI = {
+  gestione: { acc: "#4F46E5", acc2: "#EEF2FF", nome: "Gestioni", desc: "Appartamenti dei proprietari · noi prendiamo la provvigione" },
+  sublocazione: { acc: "#0F766E", acc2: "#E6F4F1", nome: "Sublocazioni", desc: "Appartamenti in affitto a noi · l'incasso è nostro" },
+};
+const TABS = [["panoramica", "Panoramica", "home"], ["prenotazioni", "Prenotazioni", "list"], ["rendiconto", "Rendiconto mensile", "doc"], ["margini", "Margini", "chart"], ["cassa", "Cassa", "euro"], ["appartamenti", "Appartamenti", "home"]];
+const TABS_ALTRO = [["persone", "Persone", "user"], ["costi", "Costi", "euro"], ["impostazioni", "Impostazioni", "gear"]];
 
 export default function Fatturazione() {
-  const [tab, setTab] = useState("prenotazioni");
+  const [tab, setTab] = useState("panoramica");
+  const [apri, setApri] = useState(null);
+  const vai = useCallback((t, id) => { setApri(id ?? null); setTab(t); }, []);
   const [modello, setModello] = useState("gestione");
   const [perModello, setPerModello] = useState(null);
   useEffect(() => { leggi("kross_appartamenti", "?select=id_room_type,tipo_gestione").then((k) => setPerModello(k)); }, []);
@@ -2150,40 +2353,40 @@ export default function Fatturazione() {
   };
 
   return (
-    <div className="fx">
+    <div className="fx" style={{ "--acc": TEMI[modello].acc, "--acc2": TEMI[modello].acc2 }}>
       <style>{CSS}</style>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 16, flexWrap: "wrap" }}>
-        <div>
-          <h1>Fatturazione</h1>
-          <div className="sub">Prenotazioni da Kross, criteri per appartamento e bozze per Fatture in Cloud.</div>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-          <span className="pill warn">Modalità prova</span>
-          <span className="muted">Kross aggiornato {oraIt(stato?.ultimo_sync)}</span>
-          <button className="btn" onClick={sincronizza} disabled={lavoro}><Ico n="sync" s={15} />{lavoro ? "Sincronizzo…" : "Sincronizza"}</button>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <h1>Fatturazione</h1>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span className="muted">Kross {oraIt(stato?.ultimo_sync)}</span>
+          <button className="btn" onClick={sincronizza} disabled={lavoro} title="Sincronizza con Kross" style={{ padding: "6px 10px" }}><Ico n="sync" s={15} />{lavoro ? "…" : ""}</button>
         </div>
       </div>
       {!loggato && <div className="note warn" style={{ marginTop: 16 }}><Ico n="warn" />Non risulti collegato: accedi per vedere i dati.</div>}
-      <div className="seg" style={{ marginTop: 18, padding: 4 }}>
-        {[["gestione", "Gestioni", "per conto dei proprietari · fattura delle provvigioni"], ["sublocazione", "Sublocazioni", "affitti diretti · fattura all'ospite"]].map(([k, t, d]) => (
-          <button key={k} className={modello === k ? "on" : ""} onClick={() => setModello(k)} style={{ padding: "8px 18px", textAlign: "left" }}>
-            <div style={{ fontWeight: 600, fontSize: 13.5, color: modello === k ? "var(--ink)" : undefined }}>{t}</div>
-            <div style={{ fontSize: 11.5 }}>{d}</div>
-          </button>
-        ))}
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 16 }}>
+        {["gestione", "sublocazione"].map((k) => {
+          const t = TEMI[k], on = modello === k;
+          return (
+            <button key={k} onClick={() => setModello(k)} style={{ textAlign: "left", padding: "12px 16px", borderRadius: 12, border: `2px solid ${on ? t.acc : "var(--line)"}`, background: on ? t.acc : "#fff", color: on ? "#fff" : "var(--ink2)", boxShadow: on ? `0 6px 18px ${t.acc}33` : "none" }}>
+              <div style={{ fontWeight: 650, fontSize: 15, display: "flex", alignItems: "center", gap: 8 }}><span style={{ width: 10, height: 10, borderRadius: 3, background: on ? "#fff" : t.acc }} />{t.nome}</div>
+              <div style={{ fontSize: 12, opacity: on ? 0.85 : 0.7, marginTop: 2 }}>{t.desc}</div>
+            </button>
+          );
+        })}
       </div>
       <nav className="tabs">
-        {TABS.map(([k, t, i]) => <button key={k} className={"tab" + (tab === k ? " on" : "")} onClick={() => setTab(k)}><Ico n={i} s={15} />{t}</button>)}
+        {TABS.map(([k, t, i]) => <button key={k} className={"tab" + (tab === k ? " on" : "")} onClick={() => vai(k)}><Ico n={i} s={15} />{t}</button>)}
+        <span style={{ flex: 1 }} />
+        {TABS_ALTRO.map(([k, t, i]) => <button key={k} className={"tab" + (tab === k ? " on" : "")} onClick={() => vai(k)} style={{ fontSize: 12.5 }}><Ico n={i} s={14} />{t}</button>)}
       </nav>
-      {tab === "planner" && <div className="card" style={{ padding: 18 }}><Planner compatto soloAppartamenti={idsModello} /></div>}
+      {tab === "panoramica" && <Panoramica key={modello} modello={modello} idsModello={idsModello} vai={vai} />}
       {tab === "prenotazioni" && <Prenotazioni modello={modello} />}
-      {tab === "appartamenti" && <Appartamenti modello={modello} />}
+      {tab === "appartamenti" && <Appartamenti modello={modello} apri={apri} />}
       {tab === "margini" && <Margini modello={modello} />}
       {tab === "cassa" && <Cassa />}
       {tab === "rendiconto" && <RendicontoMensile key={modello} modello={modello} />}
       {tab === "costi" && <Costi modello={modello} />}
-      {tab === "agenti" && <Persone key="ag" ruolo="agente" />}
-      {tab === "pm" && <Persone key="pm" ruolo="pm" />}
+      {tab === "persone" && <PersoneTab />}
       {tab === "impostazioni" && <Impostazioni stato={stato} sincronizza={sincronizza} lavoro={lavoro} esitoSync={esitoSync} />}
     </div>
   );
