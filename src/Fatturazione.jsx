@@ -235,7 +235,7 @@ function contoPrenotazione(r, a, costoPulizia, ivaSub = 10, pctPmGenerale = 0) {
   const ricavo = sub
     ? (Number(r.totale_ospite) || 0) / (1 + ivaAll / 100) - (Number(r.ota) || 0)
     : (Number(r.prov_netta) || 0) + pulizieNoi;
-  const agPct = !sub && a?.prop?.agente && reg.agente_pct != null ? Number(reg.agente_pct) : 0;
+  const agPct = !sub && a?.prop?.agente ? (reg.agente_pct != null ? Number(reg.agente_pct) : 20) : 0;
   const agente = (Number(r.prov_netta) || 0) * agPct / 100;
   const pmPct = reg.pm_pct != null ? Number(reg.pm_pct) : pctPmGenerale;
   const pm = Math.max(ricavo, 0) * pmPct / 100;
@@ -1044,8 +1044,8 @@ function SchedaRegola({ a, team, salvato, proprietaLibere = [] }) {
               <input type="number" step="0.01" value={b.pm_pct ?? ""} onChange={(e) => set("pm_pct", e.target.value)} placeholder="come da compenso" />
             </Campo>
             {!sub && pers.agente && (
-              <Campo l="Quota dell'agente (% sulla provvigione netta)" h="Regola in memoria per i mandati attuali: 20% ricorrente. Vuoto = da decidere.">
-                <input type="number" step="0.01" value={b.agente_pct ?? ""} onChange={(e) => set("agente_pct", e.target.value)} placeholder="da decidere" />
+              <Campo l="Quota dell'agente (% sulla provvigione netta)" h="Regola: sempre 20%. Vuoto = 20%. Metti 0 se l'agente sei tu.">
+                <input type="number" step="0.01" value={b.agente_pct ?? ""} onChange={(e) => set("agente_pct", e.target.value)} placeholder="20" />
               </Campo>
             )}
           </div>
@@ -1324,7 +1324,7 @@ function calcolaMargini(eco, periodo) {
     const pmPct = a.regola?.pm_pct != null ? Number(a.regola.pm_pct) : pmGen;
     const pmFisso = c?.fisso_mensile ? (Number(c.fisso_mensile) / (seguiti[pm.toLowerCase()] || 1)) * mesi.length : 0;
     const costoPm = pmFisso + conti.reduce((x, k) => x + k.pm, 0);
-    const agPct = !sub && a.prop?.agente && a.regola?.agente_pct != null ? Number(a.regola.agente_pct) : 0;
+    const agPct = !sub && a.prop?.agente ? (a.regola?.agente_pct != null ? Number(a.regola.agente_pct) : 20) : 0;
     const costoAg = conti.reduce((x, k) => x + k.agente, 0);
     const pulizieCosto = conti.reduce((x, k) => x + (k.aCaricoProprietario ? 0 : (k.pulizia || 0)), 0);
     const senzaCostoPul = conti.filter((k) => k.pulizia == null && !k.aCaricoProprietario).length;
@@ -1350,7 +1350,7 @@ function calcolaMargini(eco, periodo) {
     const margine = ricavo - costoPm - costoAg - costiTot;
     return {
       a, sub, n: mie.length, incasso, ota, netto: incasso - ota, proprietario, ricavo, pm, pmPct, pmFisso, costoPm,
-      agente: a.prop?.agente || null, agPct, agPctMancante: !sub && !!a.prop?.agente && a.regola?.agente_pct == null, costoAg,
+      agente: a.prop?.agente || null, agPct, agPctMancante: false, costoAg,
       perCat, costiTot, margine, margPct: ricavo > 0 ? (margine / ricavo) * 100 : null, ivaAll, costoPulizia: cp, senzaCostoPul,
     };
   });
@@ -2303,8 +2303,7 @@ function saluteApp(a, affitti) {
     add(a.own?.codice_fiscale, "Codice fiscale / P.IVA del proprietario");
     add(a.own?.indirizzo && a.own?.citta, "Indirizzo del proprietario");
     add(a.own?.email, "Email del proprietario");
-    add(!a.prop?.agente || r?.agente_pct != null, "Quota dell'agente");
-    add(r?.sostituto_imposta != null, "Sostituto d'imposta (col commercialista)");
+        add(r?.sostituto_imposta != null, "Sostituto d'imposta (col commercialista)");
   }
   return v;
 }
