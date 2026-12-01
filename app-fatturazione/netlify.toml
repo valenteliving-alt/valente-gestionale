@@ -1,6 +1,8 @@
 # Sito Netlify dell'app Fatturazione, staccato dal CRM.
 # Su Netlify: Base directory = app-fatturazione. Legge lo stesso database del CRM.
 [build]
+  # Il codice sta fuori da questa cartella (src/): senza questa riga Netlify salta il deploy quando qui non cambia nulla.
+  ignore = "exit 1"
   command = "cd .. && npm install --no-audit --no-fund && npx vite build --config vite.fatturazione.config.js"
   publish = "dist"
 
