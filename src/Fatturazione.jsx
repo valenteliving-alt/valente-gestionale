@@ -2030,12 +2030,17 @@ function Margini({ modello }) {
       <div className="hint">{sub
         ? `Ricavo sublocazioni = incasso ospiti senza IVA (${eco.ivaSub}% salvo diversa regola sulla scheda, da confermare col commercialista) meno commissioni OTA. Pulizie pagate all'impresa: inseriscile come costo dell'appartamento.`
         : "Provvigione = quanto resta a Valente dopo la quota del proprietario, IVA esclusa. Le commissioni OTA sono a carico del proprietario."}</div>
-      {aperta && <DettaglioMargine r={aperta} periodo={periodo} chiudi={chiudi} />}
+      {aperta && <DettaglioMargine r={aperta} periodo={periodo} chiudi={chiudi} eco={eco} />}
     </div>
   );
 }
 
-function DettaglioMargine({ r, periodo, chiudi }) {
+function DettaglioMargine({ r, periodo, chiudi, eco }) {
+  /* Mese per mese: si rifà il calcolo dei margini per ogni mese dell'anno e si prende questo appartamento. */
+  const trend = useMemo(() => {
+    if (!eco || periodo.length !== 4) return null;
+    return mesiDi(periodo).map((m) => { const x = calcolaMargini(eco, m).find((y) => y.a.id_room_type === r.a.id_room_type); return { m, n: x?.n || 0, ricavo: x?.ricavo || 0, margine: x?.margine || 0 }; });
+  }, [eco, periodo, r]);
   useEffect(() => { const k = (e) => e.key === "Escape" && chiudi(); window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [chiudi]);
   const Riga = ({ l, v, meno, tot }) => <div className={"row" + (tot ? " tot" : "")}><span style={tot ? { color: "var(--ink)" } : undefined}>{l}</span><span>{meno && v ? "− " : ""}{euro(v)}</span></div>;
   return (
@@ -2051,6 +2056,17 @@ function DettaglioMargine({ r, periodo, chiudi }) {
           <button className="btn" onClick={chiudi} aria-label="Chiudi" style={{ padding: 7, height: 34 }}><Ico n="x" /></button>
         </div>
         <div style={{ overflow: "auto", flex: 1 }}>
+          {trend && <div className="sec">
+            <h2 style={{ marginBottom: 8 }}>Mese per mese</h2>
+            {(() => { const max = Math.max(1, ...trend.map((t) => Math.abs(t.margine))); return trend.map((t) => (
+              <div key={t.m} className="row" style={{ alignItems: "center", gap: 10 }}>
+                <span style={{ width: 70 }}>{meseEsteso(t.m).slice(0, 3)}</span>
+                <span style={{ flex: 1, height: 8, background: "var(--line2)", borderRadius: 9, position: "relative" }}><span style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${(Math.abs(t.margine) / max) * 100}%`, background: t.margine < 0 ? "#EF4444" : "#22C55E", borderRadius: 9 }} /></span>
+                <span className="muted" style={{ width: 50, textAlign: "right" }}>{t.n} pren.</span>
+                <span style={{ width: 90, textAlign: "right", fontWeight: 600, color: t.margine < 0 ? "var(--err)" : undefined }}>{euro(t.margine)}</span>
+              </div>)); })()}
+            <div className="hint">Margine del mese dopo costi fissi e compensi, per mese di check-in.</div>
+          </div>}
           <div className="sec">
             <h2 style={{ marginBottom: 6 }}>Incassi</h2>
             <Riga l="Pagato dagli ospiti" v={r.incasso} />
@@ -2592,6 +2608,7 @@ function RendicontoMensile({ modello }) {
   const [cfg, setCfg] = useState({ ivaSub: 10, comp: {} });
   const [mese, setMese] = useState("");
   const [app, setApp] = useState("");
+  const [own, setOwn] = useState("");
   const [affitti, setAffitti] = useState([]);
   useEffect(() => { if (sub) leggi("fat_costi", "?categoria=eq.affitto&select=*").then(setAffitti); }, [sub]);
   const affittoDel = (idRoom) => affitti.filter((c) => c.id_room_type === idRoom && attivoNelMese(c, mese)).reduce((x, c) => x + (Number(c.importo_mensile) || 0), 0);
@@ -2611,7 +2628,8 @@ function RendicontoMensile({ modello }) {
   const delMese = useMemo(() => (righe || []).filter((r) => (r.tipo_gestione || "gestione") === modello && r.mese_rendiconto === mese), [righe, modello, mese]);
   const appartamenti = useMemo(() => [...new Set(delMese.map((r) => r.nome_proprieta || r.nome_kross))].sort((a, b) => a.localeCompare(b, "it")), [delMese]);
 
-  const voci = useMemo(() => delMese.filter((r) => !app || (r.nome_proprieta || r.nome_kross) === app).map((r) => {
+  const proprietari = useMemo(() => [...new Set(delMese.map((r) => nomeOwn(ana[r.id_room_type]?.own)).filter(Boolean))].sort((a, b) => a.localeCompare(b, "it")), [delMese, ana]);
+  const voci = useMemo(() => delMese.filter((r) => (!app || (r.nome_proprieta || r.nome_kross) === app) && (!own || nomeOwn(ana[r.id_room_type]?.own) === own)).map((r) => {
     const a = ana[r.id_room_type];
     const pmGen = Number(cfg.comp[String(a?.prop?.gestore_interno || "").trim().toLowerCase()]?.pct_provvigione) || 0;
     const c = contoPrenotazione(r, a, undefined, cfg.ivaSub, pmGen);
@@ -2627,7 +2645,7 @@ function RendicontoMensile({ modello }) {
         netto: r.netto_proprietario != null ? Number(r.netto_proprietario) : null, agente: c.agente, pm: c.pm, ricavo: c.ricavo, resta: c.resta,
       },
     };
-  }), [delMese, app, ana, cfg, sub]);
+  }), [delMese, app, own, ana, cfg, sub]);
 
   const gruppi = useMemo(() => {
     const m = new Map();
@@ -2635,7 +2653,9 @@ function RendicontoMensile({ modello }) {
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], "it"));
   }, [voci]);
   const COL = sub ? COLONNE_S : COLONNE_G;
-  const VIS = COL.filter(([k]) => !["agente", "pm", "canale"].includes(k));   // a video; nell'Excel ci sono tutte
+  // A video; nell'Excel ci sono tutte. Per il proprietario si tolgono le colonne interne di Valente.
+  const INTERNE = ["agente", "pm", "resta", "costoPul", "ricavo"];
+  const VIS = COL.filter(([k]) => !["agente", "pm", "canale"].includes(k) && !(own && INTERNE.includes(k)));
   const somma = (lista, k) => lista.reduce((t, x) => t + (Number(x.v[k]) || 0), 0);
   const fmt = (k, v) => (v == null ? "—" : !NUMERICHE.has(k) ? v : k === "notti" ? v : euro(v));
   const mancano = voci.filter((x) => x.c.pulizia == null && !x.c.personale && !(x.r.base_meno_pulizie && !sub)).length;
@@ -2662,17 +2682,22 @@ function RendicontoMensile({ modello }) {
           {!mesi.includes(mese) && <option value={mese}>{meseEsteso(mese)}</option>}
           {mesi.map((m) => <option key={m} value={m}>{meseEsteso(m)}</option>)}
         </select>
+        {!sub && <select value={own} onChange={(e) => { setOwn(e.target.value); setApp(""); }} style={{ width: 220 }}>
+          <option value="">Tutti i proprietari</option>
+          {proprietari.map((o) => <option key={o} value={o}>{o}</option>)}
+        </select>}
         <select value={app} onChange={(e) => setApp(e.target.value)} style={{ width: 260 }}>
           <option value="">Tutti gli appartamenti</option>
           {appartamenti.map((a) => <option key={a} value={a}>{a}</option>)}
         </select>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-          <button className="btn" onClick={() => window.print()}>Stampa / PDF</button>
+          <button className="btn" onClick={() => window.print()}>{own ? "PDF per il proprietario" : "Stampa / PDF"}</button>
           <button className="btn pri" onClick={esportaExcel} disabled={!voci.length}>Scarica Excel</button>
         </div>
       </div>
       <div>
-        <h2 style={{ fontSize: 18 }}>Rendiconto {sub ? "sublocazioni" : "gestioni"} · {meseEsteso(mese)}{app ? ` · ${app}` : ""}</h2>
+        {own && <div style={{ marginBottom: 6 }}><b style={{ fontSize: 15 }}>Valente Living SRL</b><div className="muted">Via di Valdibrana 175, 51100 Pistoia · P.IVA 02123860476</div></div>}
+        <h2 style={{ fontSize: 18 }}>{own ? `Rendiconto per ${own}` : `Rendiconto ${sub ? "sublocazioni" : "gestioni"}`} · {meseEsteso(mese)}{app ? ` · ${app}` : ""}</h2>
         <div className="sub">{voci.length} prenotazioni con check-in nel mese · importi in euro</div>
       </div>
       <div className="kpis">
@@ -2680,9 +2705,9 @@ function RendicontoMensile({ modello }) {
         <Kpi t="Commissioni OTA + IVA" v={euro(somma(voci, "ota"))} />
         {!sub && <Kpi t="Netto ai proprietari" v={euro(somma(voci, "netto"))} n={`imposta trattenuta ${euro(somma(voci, "imposta"))}`} />}
         {sub && <Kpi t="Ricavo" v={euro(somma(voci, "ricavo"))} />}
-        <Kpi t="Resta a Valente" v={euro(somma(voci, "resta"))} n="prima dei costi fissi" tono={somma(voci, "resta") < 0 ? "warn" : "ok"} />
+        {!own && <Kpi t="Resta a Valente" v={euro(somma(voci, "resta"))} n="prima dei costi fissi" tono={somma(voci, "resta") < 0 ? "warn" : "ok"} />}
       </div>
-      {mancano > 0 && <div className="note warn noprint"><Ico n="warn" />{mancano} prenotazioni non hanno il costo pulizia: il «Resta a Valente» è più alto del vero. Inseriscilo dalla scheda dell'appartamento o sulla singola prenotazione.</div>}
+      {mancano > 0 && !own && <div className="note warn noprint"><Ico n="warn" />{mancano} prenotazioni non hanno il costo pulizia: il «Resta a Valente» è più alto del vero. Inseriscilo dalla scheda dell'appartamento o sulla singola prenotazione.</div>}
       {!voci.length ? <div className="card"><Vuoto t="Nessuna prenotazione in questo mese." /></div> : gruppi.map(([g, lista]) => (
         <div key={g} className="card" style={{ overflow: "hidden", breakInside: "avoid" }}>
           <div style={{ padding: "12px 14px", borderBottom: "1px solid var(--line)", display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
