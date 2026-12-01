@@ -93,6 +93,10 @@ export const handler = async (event) => {
           address_street: i.indirizzo || "", address_city: i.citta || "", address_postal_code: i.cap || "" },
         items_list: righe.map((x) => ({ name: x.descrizione, qty: 1, net_price: Number(x.imponibile), vat: { id: iva(x.iva_pct).id } })),
       } };
+      // Il totale lo calcola Fatture in Cloud (arrotondamenti suoi), poi una sola scadenza con quell'importo.
+      const tt = await fic(`/c/${az.id}/issued_documents/totals`, doc).catch((e) => { throw new Error("Calcolo totali: " + e.message); });
+      const dovuto = Number(tt?.data?.amount_due ?? tt?.data?.amount_gross);
+      doc.data.payments_list = [{ amount: dovuto, due_date: oggi, status: "not_paid" }];
       const c = await fic(`/c/${az.id}/issued_documents`, doc).catch((e) => { throw new Error("Creazione proforma (permesso Proforma): " + e.message); });
       const id = c?.data?.id;
       await fetch(`${SB_URL}/rest/v1/fat_bozze?id=eq.${b.id}`, { method: "PATCH", headers: { ...sb, Prefer: "return=minimal" },
