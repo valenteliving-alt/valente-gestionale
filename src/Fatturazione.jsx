@@ -70,6 +70,13 @@ const canale = (c) => CANALI[String(c || "").toUpperCase()] || ["#94A3B8", c || 
 /* ───────────────────────────── stile ───────────────────────────── */
 
 const CSS = `
+.tab-fatture td{vertical-align:top;padding-top:14px;padding-bottom:14px}
+.tab-fatture th{vertical-align:bottom}.tab-fatture .th-sub{font-size:10.5px;font-weight:400;color:var(--mute);text-transform:none;letter-spacing:0;margin-top:2px}
+.tab-fatture .cifra{font-size:15px;font-weight:600;line-height:20px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tab-fatture .cifra-n{font-size:14px;line-height:20px;font-weight:600}
+.tab-fatture .cifra-s{font-size:11.5px;color:var(--mute);margin-top:2px;line-height:16px;white-space:nowrap}
+.tab-fatture td:nth-child(2) .cifra-s,.tab-fatture td:nth-child(3) .cifra-s{white-space:normal}
+.tab-fatture .pill{line-height:16px}.btn-xs{padding:4px 10px!important;font-size:12px!important}
 .fx{--cream:#F6F7F9;--cd:#ECEEF3;--black:#0F172A;--gold:#6366F1;--white:#fff;--gray:#64748B;--gl:#E2E8F0;--red:#E11D48;--ink:#0F172A;--ink2:#334155;--mute:#64748B;--faint:#94A3B8;--line:#E5E7EB;--line2:#F1F5F9;--card:#fff;
   --acc:#4F46E5;--acc2:#EEF2FF;--ok:#047857;--okbg:#ECFDF5;--warn:#B45309;--warnbg:#FFFBEB;--err:#B91C1C;--errbg:#FEF2F2;
   font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);font-size:13.5px;line-height:1.45;-webkit-font-smoothing:antialiased}
@@ -870,10 +877,10 @@ function Fatture({ modello }) {
       </div>
       {msg && <div className="note"><Ico n="check" />{msg}</div>}
       <div className="kpis">
-        <Kpi t="Fatture elettroniche del mese" v={boz.length} n={euro(tot)} />
-        {!sub && <Kpi t="Ricevute dei proprietari" v={Object.keys(ricevute).length} n={euro(Object.values(ricevute).reduce((t, x) => t + (Number(x.totale) || 0), 0))} />}
-        <Kpi t="Pronte" v={pulite.length} n="senza avvisi" tono="ok" />
-        <Kpi t="Con avvisi" v={boz.length - pulite.length} n="da controllare" tono={boz.length - pulite.length ? "warn" : "ok"} />
+        {!sub && <Kpi t="Pagato dagli ospiti" v={euro(Object.values(ricevute).reduce((t, x) => t + (Number(x.dati?.pagato_ospite) || 0), 0))} n="soggiorni del mese" />}
+        <Kpi t="Fatture elettroniche" v={euro(tot)} n={`${boz.length} fatture di Valente`} />
+        {!sub && <Kpi t="Ricevute proprietari" v={euro(Object.values(ricevute).reduce((t, x) => t + (Number(x.totale) || 0), 0))} n={`${Object.keys(ricevute).length} ricevute`} />}
+        <Kpi t="Pronte" v={pulite.length} n={`da sistemare: ${boz.length - pulite.length}`} tono={pulite.length ? "ok" : undefined} />
         <Kpi t="Dati ospite mancanti" v={conDati.length} n="vedi sotto" tono={conDati.length ? "warn" : "ok"} />
       </div>
       <div className="card" style={{ overflow: "hidden" }}>
@@ -885,36 +892,43 @@ function Fatture({ modello }) {
           <button className="btn pri" disabled={!!lav || !sel.size} onClick={proforma}>{lav.startsWith("proforma") ? lav : "Crea proforma su Fatture in Cloud"}</button>
         </div>
         <div style={{ overflowX: "auto" }}>
-          <table>
+          <table className="tab-fatture">
             <thead><tr>
               <th style={{ width: 30 }}><input type="checkbox" checked={!!tutteSel} onChange={() => setSel(tutteSel ? new Set() : new Set(vis.map((b) => b.id)))} /></th>
-              <th>Intestatario</th><th>Prenotazione</th><th>Righe</th><th className="num">Fattura elettronica (Valente)</th>{!sub && <th className="num">Ricevuta proprietario</th>}{!sub && <th className="num">Pagato dall'ospite</th>}<th>Stato</th><th></th>
+              <th>Ospite</th><th>Soggiorno</th>
+              <th className="num">Fattura elettronica<div className="th-sub">Valente · con IVA</div></th>
+              {!sub && <th className="num">Ricevuta proprietario<div className="th-sub">fuori campo IVA</div></th>}
+              {!sub && <th className="num">Pagato dall'ospite<div className="th-sub">fattura + ricevuta</div></th>}
+              <th>Stato</th><th className="num">Documenti</th>
             </tr></thead>
             <tbody>
-              {vis.map((b) => { const p = pren[b.id_reservation] || {}; const av = b.avvisi || []; return (
+              {vis.map((b) => { const p = pren[b.id_reservation] || {}; const rc = ricevute[b.id_reservation];
+                const av = [...(b.avvisi || []), ...((rc?.avvisi || []).filter((a) => /proprietario|tornano/.test(a)))];
+                const pagato = rc?.dati?.pagato_ospite != null ? Number(rc.dati.pagato_ospite) : null;
+                const torna = pagato != null && Math.abs((Number(b.totale) || 0) + (Number(rc.totale) || 0) - pagato) < 0.03;
+                const fatta = !["bozza", "errore"].includes(b.stato);
+                return (
                 <tr key={b.id} style={{ cursor: "default" }}>
                   <td><input type="checkbox" checked={sel.has(b.id)} onChange={() => { const n = new Set(sel); n.has(b.id) ? n.delete(b.id) : n.add(b.id); setSel(n); }} /></td>
-                  <td style={{ whiteSpace: "normal" }}><div style={{ fontWeight: 500 }}>{b.intestatario?.denominazione || "—"}</div><div className="muted">{[b.intestatario?.citta, b.intestatario?.nazione, b.intestatario?.codice_fiscale].filter(Boolean).join(" · ") || "dati mancanti"}</div></td>
-                  <td><div>{p.appartamento || "—"}</div><div className="muted">{p.cod_reservation} · {dataBreve(p.arrivo)} – {dataBreve(p.partenza)}</div></td>
-                  <td style={{ whiteSpace: "normal", minWidth: 220 }}>{(b.righe || []).map((x, k) => <div key={k} className="muted" style={{ fontSize: 11.5 }}>{String(x.descrizione).split(" - ")[0].slice(0, 46)} · {euro(x.lordo ?? (Number(x.imponibile) + Number(x.iva)))}{x.natura_codice ? " (N1)" : ` (${x.iva_pct}%)`}</div>)}</td>
-                  <td className="num" style={{ whiteSpace: "nowrap" }}><div style={{ fontWeight: 600 }}>{euro(b.totale)}</div>
-                    <div className="muted" style={{ fontSize: 11.5 }}>{euro(b.imponibile)} + IVA {euro(b.iva)}</div>
-                    <button className="btn" style={{ padding: "3px 8px", marginTop: 4 }} onClick={() => stampaFattura(b, p.cod_reservation)}>Vedi</button></td>
-                  {!sub && <td className="num" style={{ whiteSpace: "normal", minWidth: 150 }}>{ricevute[b.id_reservation] ? <>
-                    <div style={{ fontWeight: 600 }}>{euro(ricevute[b.id_reservation].totale)}</div>
-                    <div className="muted" style={{ fontSize: 11.5 }}>cedolare {euro(ricevute[b.id_reservation].dati?.cedolare)} · netto {euro(ricevute[b.id_reservation].dati?.netto_proprietario)}</div>
-                    {(ricevute[b.id_reservation].avvisi || []).filter((a) => /proprietario|tornano/.test(a)).map((a, k) => <div key={k} className="muted" style={{ color: "var(--warn)", fontSize: 11.5 }}>⚠ {a}</div>)}
-                    <button className="btn" style={{ padding: "3px 8px", marginTop: 4 }} onClick={() => stampaRicevuta(ricevute[b.id_reservation], p.cod_reservation)}>Vedi</button>
-                  </> : <span className="muted">—</span>}</td>}
-                  {!sub && <td className="num">{ricevute[b.id_reservation]?.dati?.pagato_ospite != null ? euro(ricevute[b.id_reservation].dati.pagato_ospite) : "—"}</td>}
-                  <td style={{ whiteSpace: "normal", minWidth: 160 }}>
-                    <span className={"pill " + (b.stato === "bozza" ? (av.length ? "warn" : "ok") : "acc")}>{b.stato === "su_fic" ? "su Fatture in Cloud" : b.stato}</span>
-                    {b.fic_numero && <div className="muted">{b.fic_numero}</div>}
-                    {av.map((a, k) => <div key={k} className="muted" style={{ color: "var(--warn)", fontSize: 11.5 }}>⚠ {a}</div>)}
+                  <td style={{ whiteSpace: "normal", minWidth: 150 }}><div className="cifra-n">{b.intestatario?.denominazione || "—"}</div><div className="cifra-s">{[b.intestatario?.citta, b.intestatario?.nazione].filter(Boolean).join(" · ") || "dati mancanti"}</div></td>
+                  <td style={{ whiteSpace: "normal", minWidth: 160 }}><div className="cifra-n" style={{ fontWeight: 500 }}>{p.appartamento || "—"}</div><div className="cifra-s">{dataBreve(p.arrivo)} – {dataBreve(p.partenza)} · {p.cod_reservation}</div></td>
+                  <td className="num"><div className="cifra">{euro(b.totale)}</div><div className="cifra-s">{euro(b.imponibile)} + IVA {euro(b.iva)}</div></td>
+                  {!sub && <td className="num">{rc ? <><div className="cifra">{euro(rc.totale)}</div><div className="cifra-s">netto {euro(rc.dati?.netto_proprietario)} · ced. {euro(rc.dati?.cedolare)}</div></> : <div className="cifra muted">—</div>}</td>}
+                  {!sub && <td className="num">{pagato != null ? <><div className="cifra">{euro(pagato)}</div><div className="cifra-s" style={{ color: torna ? "var(--ok)" : "var(--err)", fontWeight: 600 }}>{torna ? "✓ torna" : "✗ non torna"}</div></> : <div className="cifra muted">—</div>}</td>}
+                  <td style={{ whiteSpace: "normal", minWidth: 200 }}>
+                    <span className={"pill " + (fatta ? "acc" : av.length ? "warn" : "ok")}>{b.stato === "su_fic" ? `su Fatture in Cloud${b.fic_numero ? " · " + b.fic_numero : ""}` : fatta ? b.stato : av.length ? `${av.length} da sistemare` : "pronta"}</span>
+                    {av.map((a, k) => <div key={k} style={{ color: "var(--warn)", fontSize: 11.5, marginTop: 3 }}>⚠ {a}</div>)}
                   </td>
-                  <td className="num" style={{ whiteSpace: "nowrap" }}>{["bozza", "errore"].includes(b.stato) && <>
-                    <button className="btn" style={{ padding: "4px 9px" }} disabled={!!lav} onClick={() => rifai(b)}>{lav === b.id ? "…" : "Rifai"}</button>{" "}
-                    <button className="btn" style={{ padding: "4px 9px", color: "var(--err)" }} onClick={() => scarta(b)}>Scarta</button></>}</td>
+                  <td className="num" style={{ whiteSpace: "nowrap" }}>
+                    <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+                      <button className="btn btn-xs" onClick={() => stampaFattura(b, p.cod_reservation)}>Fattura</button>
+                      {rc && <button className="btn btn-xs" onClick={() => stampaRicevuta(rc, p.cod_reservation)}>Ricevuta</button>}
+                    </div>
+                    {!fatta && <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", marginTop: 6 }}>
+                      <button className="btn btn-xs" disabled={!!lav} onClick={() => rifai(b)}>{lav === b.id ? "…" : "Rifai"}</button>
+                      <button className="btn btn-xs" style={{ color: "var(--err)" }} onClick={() => scarta(b)}>Scarta</button>
+                    </div>}
+                  </td>
                 </tr>); })}
             </tbody>
           </table>
