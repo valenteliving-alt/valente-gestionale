@@ -698,6 +698,158 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
   );
 }
 
+
+/* ───────────────────────────── Fatture del mese ─────────────────────────────
+   Bozze di tutti i soggiorni conclusi del mese (gestioni e sublocazioni), da controllare e approvare.
+   Dall'app si creano solo PROFORMA su Fatture in Cloud: niente fatture vere e niente SdI. */
+const rpc = async (fn, args) => {
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, { method: "POST", headers: intest({ "Content-Type": "application/json" }), body: JSON.stringify(args) });
+  const j = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(j?.message || `Errore ${r.status}`);
+  return j;
+};
+const AVVISI_DATI = (a) => /dati dell'ospite|indirizzo|codice fiscale/i.test(a);
+function messaggioDati(p) {
+  const it = !p.lingua || String(p.lingua).toLowerCase().startsWith("it");
+  return it
+    ? `Ciao ${String(p.ospite || "").split(" ")[0]}, per emettere la fattura del soggiorno a ${p.appartamento} ci servono questi dati: nome e cognome (o ragione sociale), indirizzo completo con CAP e città, codice fiscale (o partita IVA). Grazie!`
+    : `Hi ${String(p.ospite || "").split(" ")[0]}, to issue the invoice for your stay at ${p.appartamento} we need: full name (or company name), full address with postcode, city and country. Thank you!`;
+}
+function Fatture({ modello }) {
+  const sub = modello === "sublocazione";
+  const meseScorso = (() => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return d.toISOString().slice(0, 7); })();
+  const [mese, setMese] = useState(meseScorso);
+  const [boz, setBoz] = useState(null);
+  const [pren, setPren] = useState({});
+  const [storni, setStorni] = useState([]);
+  const [sel, setSel] = useState(new Set());
+  const [lav, setLav] = useState("");
+  const [msg, setMsg] = useState("");
+  const [filtro, setFiltro] = useState("tutte");
+  const [copiato, setCopiato] = useState(null);
+  const tipo = sub ? "ospite_sublocazione" : "ospite_gestione";
+  const carica = useCallback(async () => {
+    const [b, st] = await Promise.all([
+      leggiTutto("fat_bozze", `?select=*&tipo=eq.${tipo}&mese_rendiconto=eq.${mese}&order=creato_il`),
+      leggi("v_fat_da_stornare", "?select=*"),
+    ]);
+    const ids = b.map((x) => x.id_reservation);
+    let pr = [];
+    for (let i = 0; i < ids.length; i += 150) pr = pr.concat(await leggi("kross_prenotazioni", `?select=id_reservation,cod_reservation,ospite,email,telefono,lingua,appartamento,arrivo,partenza,canale&id_reservation=in.(${ids.slice(i, i + 150).join(",")})`));
+    setPren(Object.fromEntries(pr.map((x) => [x.id_reservation, x]))); setBoz(b); setStorni(st); setSel(new Set());
+  }, [tipo, mese]);
+  useEffect(() => { setBoz(null); carica(); }, [carica]);
+
+  const prepara = async () => {
+    setLav("prepara"); setMsg("");
+    try { const n = await rpc("fat_prepara_mese", { p_mese: mese, p_modello: modello }); setMsg(`Preparate ${n} bozze per ${meseEsteso(mese)}.`); }
+    catch (e) { setMsg("Errore: " + e.message); }
+    setLav(""); carica();
+  };
+  const approva = async () => {
+    const ok = (boz || []).filter((b) => sel.has(b.id) && b.stato === "bozza" && !(b.avvisi || []).length);
+    if (!ok.length) { setMsg("Seleziona bozze senza avvisi."); return; }
+    setLav("approva");
+    for (let i = 0; i < ok.length; i += 100) await aggiorna("fat_bozze", `id=in.(${ok.slice(i, i + 100).map((b) => b.id).join(",")})&stato=eq.bozza`, { stato: "approvata", approvato_il: new Date().toISOString() });
+    setLav(""); setMsg(`Approvate ${ok.length} bozze.`); carica();
+  };
+  const proforma = async () => {
+    const lista = (boz || []).filter((b) => sel.has(b.id) && ["bozza", "approvata"].includes(b.stato) && !b.fic_id);
+    if (!lista.length) { setMsg("Seleziona le bozze da mandare su Fatture in Cloud."); return; }
+    if (lista.length > 5 && !window.confirm(`Creo ${lista.length} proforma su Fatture in Cloud?`)) return;
+    let ok = 0, ko = [];
+    for (const b of lista) {
+      setLav(`proforma ${ok + ko.length + 1}/${lista.length}`);
+      const x = await fetch(`/.netlify/functions/fic`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${sessione()}` }, body: JSON.stringify({ azione: "proforma", id: b.id }) });
+      const j = await x.json().catch(() => ({}));
+      if (j.ok) ok++; else ko.push(`${b.intestatario?.denominazione || b.id_reservation}: ${j.errore || x.status}`);
+    }
+    setLav(""); setMsg(`Proforma create: ${ok}.${ko.length ? " Non riuscite: " + ko.join(" · ") : ""}`); carica();
+  };
+  const scarta = async (b) => {
+    if (!window.confirm(`Scartare la bozza di ${b.intestatario?.denominazione || b.id_reservation}? Non va a nessuno: si potrà rifare.`)) return;
+    await fetch(`${SUPABASE_URL}/rest/v1/fat_bozze?id=eq.${b.id}&stato=in.(bozza,errore)`, { method: "DELETE", headers: intest() }); carica();
+  };
+  const rifai = async (b) => { setLav(b.id); try { await rpc("fat_crea_bozza", { p_id: b.id_reservation }); } catch (e) { setMsg("Errore: " + e.message); } setLav(""); carica(); };
+
+  if (!boz) return <Vuoto t="Carico le fatture…" />;
+  const pulite = boz.filter((b) => !(b.avvisi || []).length);
+  const conDati = boz.filter((b) => (b.avvisi || []).some(AVVISI_DATI));
+  const vis = boz.filter((b) => filtro === "tutte" || (filtro === "pronte" ? !(b.avvisi || []).length : filtro === "avvisi" ? (b.avvisi || []).length : b.stato !== "bozza"));
+  const tot = boz.reduce((t, b) => t + (Number(b.totale) || 0), 0);
+  const tutteSel = vis.length && vis.every((b) => sel.has(b.id));
+  const mesi = Array.from({ length: 14 }, (_, i) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + 1 - i); return d.toISOString().slice(0, 7); });
+
+  return (
+    <div style={{ display: "grid", gap: 16 }}>
+      <div className="note info"><Ico n="doc" />Da qui si preparano le bozze e si creano <b>proforma</b> su Fatture in Cloud. Le fatture vere e l'invio allo SdI restano a te, su Fatture in Cloud.</div>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+        <select value={mese} onChange={(e) => setMese(e.target.value)} style={{ width: 200 }}>{mesi.map((m) => <option key={m} value={m}>{meseEsteso(m)}</option>)}</select>
+        <button className="btn pri" disabled={!!lav} onClick={prepara}>{lav === "prepara" ? "Preparo…" : `Prepara le fatture di ${meseEsteso(mese).toLowerCase()}`}</button>
+        <span className="muted">Solo soggiorni conclusi, con check-in nel mese. Le bozze già approvate o su Fatture in Cloud non si toccano.</span>
+      </div>
+      {msg && <div className="note"><Ico n="check" />{msg}</div>}
+      <div className="kpis">
+        <Kpi t="Bozze del mese" v={boz.length} n={euro(tot)} />
+        <Kpi t="Pronte" v={pulite.length} n="senza avvisi" tono="ok" />
+        <Kpi t="Con avvisi" v={boz.length - pulite.length} n="da controllare" tono={boz.length - pulite.length ? "warn" : "ok"} />
+        <Kpi t="Dati ospite mancanti" v={conDati.length} n="vedi sotto" tono={conDati.length ? "warn" : "ok"} />
+      </div>
+      <div className="card" style={{ overflow: "hidden" }}>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", padding: 14, borderBottom: "1px solid var(--line)" }}>
+          <div className="seg">{[["tutte", "Tutte"], ["pronte", "Pronte"], ["avvisi", "Con avvisi"], ["fatte", "Approvate / su FiC"]].map(([k, t]) => <button key={k} className={filtro === k ? "on" : ""} onClick={() => setFiltro(k)}>{t}</button>)}</div>
+          <span style={{ flex: 1 }} />
+          <span className="muted">{sel.size} selezionate</span>
+          <button className="btn" disabled={!!lav || !sel.size} onClick={approva}>{lav === "approva" ? "Approvo…" : "Approva"}</button>
+          <button className="btn pri" disabled={!!lav || !sel.size} onClick={proforma}>{lav.startsWith("proforma") ? lav : "Crea proforma su Fatture in Cloud"}</button>
+        </div>
+        <div style={{ overflowX: "auto" }}>
+          <table>
+            <thead><tr>
+              <th style={{ width: 30 }}><input type="checkbox" checked={!!tutteSel} onChange={() => setSel(tutteSel ? new Set() : new Set(vis.map((b) => b.id)))} /></th>
+              <th>Intestatario</th><th>Prenotazione</th><th>Righe</th><th className="num">Totale</th><th>Stato</th><th></th>
+            </tr></thead>
+            <tbody>
+              {vis.map((b) => { const p = pren[b.id_reservation] || {}; const av = b.avvisi || []; return (
+                <tr key={b.id} style={{ cursor: "default" }}>
+                  <td><input type="checkbox" checked={sel.has(b.id)} onChange={() => { const n = new Set(sel); n.has(b.id) ? n.delete(b.id) : n.add(b.id); setSel(n); }} /></td>
+                  <td style={{ whiteSpace: "normal" }}><div style={{ fontWeight: 500 }}>{b.intestatario?.denominazione || "—"}</div><div className="muted">{[b.intestatario?.citta, b.intestatario?.nazione, b.intestatario?.codice_fiscale].filter(Boolean).join(" · ") || "dati mancanti"}</div></td>
+                  <td><div>{p.appartamento || "—"}</div><div className="muted">{p.cod_reservation} · {dataBreve(p.arrivo)} – {dataBreve(p.partenza)}</div></td>
+                  <td style={{ whiteSpace: "normal", minWidth: 220 }}>{(b.righe || []).map((x, k) => <div key={k} className="muted" style={{ fontSize: 11.5 }}>{String(x.descrizione).split(" - ")[0].slice(0, 46)} · {euro(x.lordo ?? (Number(x.imponibile) + Number(x.iva)))}{x.natura_codice ? " (N1)" : ` (${x.iva_pct}%)`}</div>)}</td>
+                  <td className="num" style={{ fontWeight: 600 }}>{euro(b.totale)}</td>
+                  <td style={{ whiteSpace: "normal", minWidth: 160 }}>
+                    <span className={"pill " + (b.stato === "bozza" ? (av.length ? "warn" : "ok") : "acc")}>{b.stato === "su_fic" ? "su Fatture in Cloud" : b.stato}</span>
+                    {b.fic_numero && <div className="muted">{b.fic_numero}</div>}
+                    {av.map((a, k) => <div key={k} className="muted" style={{ color: "var(--warn)", fontSize: 11.5 }}>⚠ {a}</div>)}
+                  </td>
+                  <td className="num" style={{ whiteSpace: "nowrap" }}>{["bozza", "errore"].includes(b.stato) && <>
+                    <button className="btn" style={{ padding: "4px 9px" }} disabled={!!lav} onClick={() => rifai(b)}>{lav === b.id ? "…" : "Rifai"}</button>{" "}
+                    <button className="btn" style={{ padding: "4px 9px", color: "var(--err)" }} onClick={() => scarta(b)}>Scarta</button></>}</td>
+                </tr>); })}
+            </tbody>
+          </table>
+          {!boz.length && <Vuoto t={`Nessuna bozza per ${meseEsteso(mese).toLowerCase()}: premi «Prepara le fatture».`} />}
+        </div>
+      </div>
+      {conDati.length > 0 && <div className="card" style={{ overflow: "hidden" }}>
+        <div className="sec"><h2>Dati dell'ospite mancanti</h2><div className="sub">Il messaggio è pronto: copialo e mandalo all'ospite dalla chat della prenotazione. Quando l'ospite compila il check-in su Kross, premi «Rifai».</div></div>
+        <table><tbody>{conDati.map((b) => { const p = pren[b.id_reservation] || {}; const m = messaggioDati(p); return (
+          <tr key={b.id} style={{ cursor: "default" }}>
+            <td><div style={{ fontWeight: 500 }}>{p.ospite}</div><div className="muted">{p.appartamento} · {p.cod_reservation} · {String(p.canale || "").toLowerCase()}</div><div className="muted" style={{ color: "var(--warn)" }}>{(b.avvisi || []).filter(AVVISI_DATI).join(", ")}</div></td>
+            <td style={{ whiteSpace: "normal", maxWidth: 460 }} className="muted">{m}</td>
+            <td className="num"><button className="btn" onClick={() => { navigator.clipboard?.writeText(m); setCopiato(b.id); setTimeout(() => setCopiato(null), 1500); }}>{copiato === b.id ? "Copiato ✓" : "Copia messaggio"}</button></td>
+          </tr>); })}</tbody></table>
+      </div>}
+      <div className="card" style={{ overflow: "hidden" }}>
+        <div className="sec"><h2>Note di credito da fare</h2><div className="sub">Prenotazioni già fatturate (o su Fatture in Cloud) che poi sono state cancellate o hanno cambiato importo.</div></div>
+        {storni.length ? <table><thead><tr><th>Ospite</th><th>Motivo</th><th className="num">Fatturato</th><th className="num">Importo ora</th><th>Documento</th></tr></thead><tbody>
+          {storni.map((x) => <tr key={x.id} style={{ cursor: "default" }}><td>{x.ospite}<div className="muted">{x.cod_reservation}</div></td><td><span className="pill warn">{x.motivo}</span></td><td className="num">{euro(x.importo_prenotazione)}</td><td className="num">{x.annullata ? "—" : euro(x.importo_attuale)}</td><td>{x.fic_numero || x.stato}</td></tr>)}
+        </tbody></table> : <Vuoto t="Nessuna: tutto in ordine." />}
+      </div>
+    </div>
+  );
+}
+
 /* ───────────────────────────── Aggiungi / collega appartamenti ─────────────────────────────
    Un appartamento nasce nel CRM come "proprietà" (con proprietario, PM, agente). Quando esiste anche
    su Kross si collega: da lì arrivano le prenotazioni e si impostano i criteri di fatturazione. */
@@ -2818,7 +2970,7 @@ const TEMI = {
   gestione: { acc: "#4F46E5", acc2: "#EEF2FF", nome: "Gestioni", desc: "Appartamenti dei proprietari · noi prendiamo la provvigione" },
   sublocazione: { acc: "#0F766E", acc2: "#E6F4F1", nome: "Sublocazioni", desc: "Appartamenti in affitto a noi · l'incasso è nostro" },
 };
-const TABS = [["panoramica", "Panoramica", "home"], ["prenotazioni", "Prenotazioni", "list"], ["rendiconto", "Rendiconto mensile", "doc"], ["margini", "Margini", "chart"], ["statistiche", "Statistiche", "list"], ["cassa", "Cassa", "euro"], ["appartamenti", "Appartamenti", "home"]];
+const TABS = [["panoramica", "Panoramica", "home"], ["prenotazioni", "Prenotazioni", "list"], ["fatture", "Fatture", "doc"], ["rendiconto", "Rendiconto mensile", "doc"], ["margini", "Margini", "chart"], ["statistiche", "Statistiche", "list"], ["cassa", "Cassa", "euro"], ["appartamenti", "Appartamenti", "home"]];
 const TABS_ALTRO = [["persone", "Persone", "user"], ["costi", "Costi", "euro"], ["impostazioni", "Impostazioni", "gear"]];
 
 export default function Fatturazione() {
@@ -2885,6 +3037,7 @@ export default function Fatturazione() {
       </nav>
       {tab === "panoramica" && <Panoramica key={modello} modello={modello} idsModello={idsModello} vai={vai} />}
       {tab === "prenotazioni" && <Prenotazioni modello={modello} />}
+      {tab === "fatture" && <Fatture key={modello} modello={modello} />}
       {tab === "appartamenti" && <Appartamenti modello={modello} apri={apri} />}
       {tab === "margini" && <Margini modello={modello} />}
       {tab === "statistiche" && <Statistiche modello={modello} />}
