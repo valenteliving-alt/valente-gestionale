@@ -74,6 +74,22 @@ function mappaPrenotazione(r) {
   };
 }
 
+// Ospiti del guest portal (check-in online): nome, residenza e dati fiscali di chi soggiorna.
+const vuoto = (v) => (v === null || v === undefined || String(v).trim() === "" ? null : String(v).trim());
+function mappaOspiti(r) {
+  return (r.rooms || []).flatMap((room) => (room.guests || []).map((g) => ({
+    id_guest: g.id_room_4_reservation_4_guest,
+    id_reservation: r.id_reservation,
+    tipo_ospite: vuoto(g.cod_guest_type),
+    nome: vuoto(g.guest_name), cognome: vuoto([g.guest_surname, g.guest_surname2].filter(Boolean).join(" ")),
+    email: vuoto(g.email), telefono: vuoto(g.phone),
+    indirizzo: vuoto(g.address), cap: vuoto(g.postcode), citta: vuoto(g.city || g.name_city), provincia: vuoto(g.area),
+    paese_residenza: vuoto(g.iso_living_country || g.user_country), cittadinanza: vuoto(g.iso_citizenship),
+    codice_fiscale: vuoto(g.fiscal_code), partita_iva: vuoto(g.vat), codice_sdi: vuoto(g.cufe), pec: vuoto(g.pecfe),
+    sincronizzato_il: new Date().toISOString(),
+  }))).filter((o) => o.id_guest);
+}
+
 function mappaAddebiti(r) {
   return (r.charges || []).map((c) => ({
     id_reservation: r.id_reservation,
@@ -117,6 +133,7 @@ async function scaricaPrenotazioni(filtroBase, log) {
       ...filtroBase,
       cod_reservation_status_all: true,
       with_rooms: true,
+      with_guests: true,
       with_charges: true,
       with_owner_pm_reporting: true,
       limit: PAGINA,
@@ -154,7 +171,11 @@ async function salvaPrenotazioni(lista, log) {
       if (!r.ok) throw new Error(`Scrittura kross_addebiti fallita: ${(await r.text()).slice(0, 250)}`);
     }
   }
-  log(`  salvate ${lista.length} prenotazioni, ${addebiti.length} addebiti`);
+  const ospiti = lista.flatMap(mappaOspiti);
+  if (ospiti.length) {
+    for (let i = 0; i < ospiti.length; i += 400) await K.upsert("kross_ospiti", ospiti.slice(i, i + 400), "id_guest");
+  }
+  log(`  salvate ${lista.length} prenotazioni, ${addebiti.length} addebiti, ${ospiti.length} ospiti`);
   return lista.length;
 }
 
