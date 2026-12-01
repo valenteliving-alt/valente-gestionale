@@ -27,6 +27,7 @@ const ANNULLATE = new Set(["CANC", "CANCEL", "NOSHOW"]);
 // ─────────────────── mappatura prenotazione API → riga tabella ───────────────────
 function mappaPrenotazione(r) {
   const rooms = r.rooms || [];
+  const opr = r.owner_pm_reporting || {};
   const nomi = [...new Set(rooms.map((x) => x.name_room_type).filter(Boolean))];
   const idrt = (rooms.find((x) => x.id_room_type) || {}).id_room_type || null;
   return {
@@ -57,9 +58,15 @@ function mappaPrenotazione(r) {
     commissione_ota: num(r.ota_commissions_collected),
     // Questi tre arrivano solo con with_owner_pm_reporting: se Kross non li
     // espone restano null e il rendiconto continua a usare la vecchia fonte.
+    // I conti proprietario/PM stanno dentro owner_pm_reporting (verificato 1/12/2026).
     proprietario: r.owner_name || r.proprietario || null,
-    quota_proprietario: num(r.owner_amount ?? r.quota_proprietario),
-    quota_pm: num(r.pm_amount ?? r.quota_pm),
+    quota_proprietario: num(opr.owner_amount ?? r.owner_amount),
+    quota_pm: num(opr.pm_total ?? r.pm_amount),
+    kross_pm_pct: num(opr.pm_commission_percentage),
+    kross_pm_base: num(opr.pm_commissionable_amount),
+    kross_pm_provvigione: num(opr.pm_commission),
+    kross_owner_addebiti: num(opr.owner_total_charges),
+    kross_owner_netto: num(opr.owner_net_amout ?? opr.owner_net_amount),
     lead_source: r.lead_source || null,
     note: r.note || null,
     ultimo_agg: iso(r.last_update),
