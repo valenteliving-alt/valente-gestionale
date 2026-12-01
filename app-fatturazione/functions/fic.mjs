@@ -1,5 +1,5 @@
 // netlify/functions/fic.mjs
-// Collegamento con Fatture in Cloud (API v2), per ora SOLO IN LETTURA.
+// Collegamento con Fatture in Cloud (API v2), lettura + creazione di PROFORME di prova (mai fatture vere, mai SdI).
 //
 // Perché sta lato server: il token di Fatture in Cloud non può stare nel
 // frontend (il bundle è pubblico). Lo legge da una variabile d'ambiente.
@@ -29,11 +29,21 @@ async function utenteValido(event) {
   return r.ok;
 }
 
-async function fic(path) {
-  const r = await fetch(FIC + path, { headers: { Authorization: `Bearer ${process.env.FIC_TOKEN}`, Accept: "application/json" } });
+async function fic(path, corpo) {
+  const r = await fetch(FIC + path, {
+    method: corpo ? "POST" : "GET",
+    headers: { Authorization: `Bearer ${process.env.FIC_TOKEN}`, Accept: "application/json", ...(corpo ? { "Content-Type": "application/json" } : {}) },
+    body: corpo ? JSON.stringify(corpo) : undefined,
+  });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j?.error?.message || `Fatture in Cloud ha risposto ${r.status}`);
+  if (!r.ok) throw new Error((j?.error?.message || `Fatture in Cloud ha risposto ${r.status}`) + (j?.error?.validation_result ? " · " + JSON.stringify(j.error.validation_result) : ""));
   return j;
+}
+const tokenUtente = (event) => (event.headers?.authorization || event.headers?.Authorization || "").replace(/^Bearer\s+/i, "");
+async function aziendaNostra() {
+  const u = await fic("/user/companies");
+  const az = u?.data?.companies || [];
+  return az.find((a) => String(a.vat_number || "").includes("02123860476")) || (az.length === 1 ? az[0] : null);
 }
 
 export const handler = async (event) => {
@@ -57,7 +67,40 @@ export const handler = async (event) => {
       }
       return risp(200, { ok: true, collegato: true, aziende, azienda: nostra, ultime });
     }
-    return risp(400, { ok: false, errore: "Azione non consentita (per ora solo lettura)." });
+    /* Crea su Fatture in Cloud una PROFORMA (non fiscale, senza numero di fattura, cancellabile)
+       a partire da una bozza dell'app. Legge la bozza con la sessione dell'utente: non si possono
+       mandare righe arbitrarie. Niente fatture vere e niente invio allo SdI da qui. */
+    if (body.azione === "proforma") {
+      const tk = tokenUtente(event);
+      const sb = { apikey: SB_ANON, Authorization: `Bearer ${tk}`, "Content-Type": "application/json" };
+      const br = await fetch(`${SB_URL}/rest/v1/fat_bozze?id=eq.${encodeURIComponent(body.id || "")}&select=*`, { headers: sb });
+      const b = (await br.json().catch(() => []))[0];
+      if (!b) return risp(404, { ok: false, errore: "Bozza non trovata." });
+      if (b.fic_id) return risp(200, { ok: false, errore: "Questa bozza è già su Fatture in Cloud." });
+      const az = await aziendaNostra();
+      if (!az) return risp(200, { ok: false, errore: "Azienda non trovata su Fatture in Cloud." });
+      const vt = await fic(`/c/${az.id}/info/vat_types`);
+      const iva = (pct) => (vt?.data || []).find((v) => Number(v.value) === Number(pct) && !v.is_disabled && !v.ei_type) || (vt?.data || []).find((v) => Number(v.value) === Number(pct));
+      const oggi = new Date().toISOString().slice(0, 10);
+      const righe = b.righe || [];
+      const mancaIva = righe.find((x) => !iva(x.iva_pct));
+      if (mancaIva) return risp(200, { ok: false, errore: `Aliquota IVA ${mancaIva.iva_pct}% non trovata su Fatture in Cloud.` });
+      const i = b.intestatario || {};
+      const doc = { data: {
+        type: "proforma", date: oggi, currency: { id: "EUR" }, language: { code: "it", name: "Italiano" },
+        subject: "PROVA dall'app Fatturazione",
+        entity: { name: i.denominazione || "Ospite", email: i.email || "", tax_code: i.codice_fiscale || "", vat_number: i.partita_iva || "",
+          address_street: i.indirizzo || "", address_city: i.citta || "", address_postal_code: i.cap || "" },
+        items_list: righe.map((x) => ({ name: x.descrizione, qty: 1, net_price: Number(x.imponibile), vat: { id: iva(x.iva_pct).id } })),
+        payments_list: [{ amount: Number(b.totale), due_date: oggi, status: "not_paid" }],
+      } };
+      const c = await fic(`/c/${az.id}/issued_documents`, doc);
+      const id = c?.data?.id;
+      await fetch(`${SB_URL}/rest/v1/fat_bozze?id=eq.${b.id}`, { method: "PATCH", headers: { ...sb, Prefer: "return=minimal" },
+        body: JSON.stringify({ fic_id: String(id), fic_numero: `proforma ${c?.data?.number ?? ""}`.trim(), stato: "su_fic", errore: null }) });
+      return risp(200, { ok: true, id, numero: c?.data?.number, totale: c?.data?.amount_gross, url: c?.data?.url || null });
+    }
+    return risp(400, { ok: false, errore: "Azione non consentita." });
   } catch (e) {
     return risp(502, { ok: false, collegato: false, errore: String(e.message || e) });
   }
