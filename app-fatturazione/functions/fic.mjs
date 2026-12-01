@@ -77,6 +77,7 @@ export const handler = async (event) => {
       const b = (await br.json().catch(() => []))[0];
       if (!b) return risp(404, { ok: false, errore: "Bozza non trovata." });
       if (b.fic_id) return risp(200, { ok: false, errore: "Questa bozza è già su Fatture in Cloud." });
+      if (b.tipo === "ricevuta_proprietario") return risp(200, { ok: false, errore: "La ricevuta la emette il proprietario: non va su Fatture in Cloud." });
       const az = await aziendaNostra();
       if (!az) return risp(200, { ok: false, errore: "Azienda non trovata su Fatture in Cloud." });
       const vt = await fic(`/c/${az.id}/info/vat_types`).catch((e) => { throw new Error("Lettura aliquote IVA (permesso Impostazioni): " + e.message); });

@@ -502,13 +502,13 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
     setInt(undefined);
     Promise.all([
       leggi("v_fat_intestatario_calcolato", `?id_reservation=eq.${r.id_reservation}&select=*`),
-      leggi("fat_bozze", `?id_reservation=eq.${r.id_reservation}&select=id,tipo,stato,totale,fic_numero,righe,imponibile,iva,intestatario,avvisi`),
+      leggi("fat_bozze", `?id_reservation=eq.${r.id_reservation}&select=id,tipo,stato,totale,fic_numero,righe,imponibile,iva,intestatario,avvisi,emittente,dati&order=tipo`),
     ]).then(([i, b]) => { setInt(i[0] || null); setBoz(b); });
   }, [r.id_reservation]);
   const [inc, setInc] = useState(null);
   useEffect(() => { setInc(null); leggi("v_fin_incasso_prenotazione", `?id_reservation=eq.${r.id_reservation}&select=*&order=data`).then(setInc); }, [r.id_reservation]);
   const [lavBoz, setLavBoz] = useState(""); const [msgBoz, setMsgBoz] = useState("");
-  const ricaricaBozze = () => leggi("fat_bozze", `?id_reservation=eq.${r.id_reservation}&select=id,tipo,stato,totale,fic_numero,righe,imponibile,iva,intestatario,avvisi`).then(setBoz);
+  const ricaricaBozze = () => leggi("fat_bozze", `?id_reservation=eq.${r.id_reservation}&select=id,tipo,stato,totale,fic_numero,righe,imponibile,iva,intestatario,avvisi,emittente,dati&order=tipo`).then(setBoz);
   /* Sublocazione: la bozza la costruisce il database con le regole dell'appartamento (alloggio, pulizie, extra, imposta N1). */
   const creaBozza = async () => {
     setLavBoz("bozza"); setMsgBoz("");
@@ -691,12 +691,18 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
             </div>
             {msgBoz && <div className="hint" style={{ marginBottom: 8, color: msgBoz.startsWith("Proforma n.") ? "var(--ok)" : "var(--err)" }}>{msgBoz}</div>}
             {boz.length ? boz.map((b, i) => <div key={i} style={{ marginBottom: 8 }}>
+                {b.tipo === "ricevuta_proprietario" ? <>
+                  <div className="row"><span style={{ color: "var(--ink)", fontWeight: 600 }}>Ricevuta del proprietario all'ospite{b.emittente?.denominazione ? ` · emessa da ${b.emittente.denominazione}` : ""}</span><span><span className="pill">{b.stato}</span></span></div>
+                  <RicevutaProprietario b={b} cod={r.cod_reservation} />
+                  {(b.avvisi || []).map((x, k) => <div key={k} className="hint" style={{ color: "var(--warn)" }}>⚠ {x}</div>)}
+                </> : <>
                 <div className="row"><span style={{ color: "var(--ink)", fontWeight: 600 }}>{b.tipo === "ospite_gestione" || b.tipo === "ospite_sublocazione" ? "Fattura all'ospite" : b.tipo.replace(/_/g, " ")}{b.intestatario?.denominazione ? ` · ${b.intestatario.denominazione}` : ""}</span><span><span className="pill">{b.stato}</span></span></div>
                 {(b.righe || []).map((x, k) => <div className="row" key={k}><span>{x.descrizione} <span className="muted">· {euro(x.imponibile)} + IVA {x.iva_pct}%</span></span><span>{euro((Number(x.imponibile) || 0) + (Number(x.iva) || 0))}</span></div>)}
                 <div className="row tot"><span style={{ color: "var(--ink)" }}>Totale <span className="muted">· imponibile {euro(b.imponibile)} + IVA {euro(b.iva)}</span></span><span>{euro(b.totale)}</span></div>
                 {(b.avvisi || []).map((x, k) => <div key={k} className="hint" style={{ color: "var(--warn)" }}>⚠ {x}</div>)}
                 {b.fic_numero ? <div className="hint">Su Fatture in Cloud: {b.fic_numero}</div>
                   : b.stato === "bozza" && <button className="btn" style={{ marginTop: 6 }} disabled={!!lavBoz} onClick={() => creaProforma(b)}>{lavBoz === b.id ? "Creo…" : "Crea proforma su Fatture in Cloud"}</button>}
+                </>}
               </div>)
               : <div className="muted">Nessuna bozza ancora.</div>}
           </div>
@@ -706,6 +712,46 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
   );
 }
 
+
+/* Ricevuta del proprietario all'ospite (gestioni): la emette il proprietario, non Valente.
+   Importo = pagato dall'ospite − fattura Valente. Valente trattiene la cedolare come sostituto d'imposta e bonifica il netto. */
+const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function stampaRicevuta(b, cod) {
+  const e = b.emittente || {}, o = b.intestatario || {}, d = b.dati || {}, riga = (b.righe || [])[0] || {};
+  const oggi = new Date().toLocaleDateString("it-IT");
+  const w = window.open("", "_blank");
+  if (!w) return;
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Ricevuta ${esc(cod)}</title><style>
+    body{font-family:Georgia,serif;color:#222;max-width:720px;margin:40px auto;padding:0 24px;font-size:14px;line-height:1.5}
+    h1{font-size:20px;letter-spacing:.5px;margin:0 0 4px}.m{color:#666;font-size:12px}.box{display:flex;gap:24px;margin:28px 0}
+    .box>div{flex:1;border:1px solid #ccc;border-radius:6px;padding:12px}.box b{display:block;font-size:11px;text-transform:uppercase;color:#888;margin-bottom:4px}
+    table{width:100%;border-collapse:collapse;margin-top:8px}td{padding:10px 6px;border-bottom:1px solid #ddd}td.n{text-align:right;white-space:nowrap}
+    .tot td{font-weight:bold;border-bottom:2px solid #222}.nota{font-size:12px;color:#555;margin-top:24px}.bollo{float:right;width:110px;height:90px;border:1px dashed #aaa;font-size:11px;color:#aaa;text-align:center;padding-top:30px;box-sizing:border-box}
+    .firma{margin-top:60px;text-align:right}@media print{button{display:none}}</style></head><body>
+    ${Number(b.totale) > 77.47 ? '<div class="bollo">marca da bollo<br>€ 2,00</div>' : ""}
+    <h1>RICEVUTA PER LOCAZIONE BREVE</h1><div class="m">n. ${esc(cod)} del ${oggi}</div>
+    <div class="box"><div><b>Locatore (proprietario)</b>${esc(e.denominazione)}<br>${e.codice_fiscale ? "C.F. " + esc(e.codice_fiscale) + "<br>" : ""}${esc([e.indirizzo, e.citta].filter(Boolean).join(", "))}</div>
+    <div><b>Conduttore (ospite)</b>${esc(o.denominazione)}<br>${o.codice_fiscale ? "C.F. " + esc(o.codice_fiscale) + "<br>" : ""}${o.partita_iva ? "P.IVA " + esc(o.partita_iva) + "<br>" : ""}${esc([o.indirizzo, o.cap, o.citta, o.nazione && o.nazione !== "IT" ? o.nazione : ""].filter(Boolean).join(", "))}</div></div>
+    <table><tr><td>${esc(riga.descrizione)}</td><td class="n">€ ${Number(b.totale).toFixed(2).replace(".", ",")}</td></tr>
+    <tr class="tot"><td>Totale ricevuto</td><td class="n">€ ${Number(b.totale).toFixed(2).replace(".", ",")}</td></tr></table>
+    <div class="nota">Operazione esclusa dal campo di applicazione dell'IVA: corrispettivo di locazione breve.<br>
+    Sul corrispettivo Valente Living SRL, intermediario incaricato dell'incasso, opera la ritenuta del ${esc(d.cedolare_pct ?? 21)}% a titolo di cedolare secca in qualità di sostituto d'imposta (art. 4, D.L. 50/2017).</div>
+    <div class="firma">Firma del locatore<br><br>______________________________</div>
+    <p><button onclick="print()">Stampa / salva PDF</button></p></body></html>`);
+  w.document.close();
+}
+function RicevutaProprietario({ b, cod, compatto }) {
+  const d = b.dati || {};
+  return <>
+    <div className="row"><span>{(b.righe || [])[0]?.descrizione} <span className="muted">· fuori campo IVA</span></span><span>{euro(b.totale)}</span></div>
+    {!compatto && <>
+      <div className="row"><span>Cedolare {d.cedolare_pct ?? 21}% <span className="muted">· la versi tu all'Agenzia delle Entrate per conto del proprietario</span></span><span>− {euro(d.cedolare)}</span></div>
+      <div className="row tot"><span style={{ color: "var(--ink)" }}>Netto da bonificare al proprietario</span><span>{euro(d.netto_proprietario)}</span></div>
+      <div className="hint">Fattura Valente {euro(d.fattura_valente)} + ricevuta {euro(b.totale)} = pagato dall'ospite {euro(d.pagato_ospite)}{Number(d.tassa_soggiorno) > 0 ? ` (più ${euro(d.tassa_soggiorno)} di imposta di soggiorno)` : ""}.</div>
+    </>}
+    <button className="btn" style={{ marginTop: 6 }} onClick={() => stampaRicevuta(b, cod)}>Ricevuta in PDF</button>
+  </>;
+}
 
 /* ───────────────────────────── Fatture del mese ─────────────────────────────
    Bozze di tutti i soggiorni conclusi del mese (gestioni e sublocazioni), da controllare e approvare.
@@ -735,17 +781,20 @@ function Fatture({ modello }) {
   const [msg, setMsg] = useState("");
   const [filtro, setFiltro] = useState("tutte");
   const [copiato, setCopiato] = useState(null);
+  const [ricevute, setRicevute] = useState({});
   const tipo = sub ? "ospite_sublocazione" : "ospite_gestione";
   const carica = useCallback(async () => {
     const [b, st] = await Promise.all([
       leggiTutto("fat_bozze", `?select=*&tipo=eq.${tipo}&mese_rendiconto=eq.${mese}&order=creato_il`),
       leggi("v_fat_da_stornare", "?select=*"),
     ]);
+    const ric = sub ? [] : await leggiTutto("fat_bozze", `?select=*&tipo=eq.ricevuta_proprietario&mese_rendiconto=eq.${mese}`);
+    setRicevute(Object.fromEntries(ric.map((x) => [x.id_reservation, x])));
     const ids = b.map((x) => x.id_reservation);
     let pr = [];
     for (let i = 0; i < ids.length; i += 150) pr = pr.concat(await leggi("kross_prenotazioni", `?select=id_reservation,cod_reservation,ospite,email,telefono,lingua,appartamento,arrivo,partenza,canale&id_reservation=in.(${ids.slice(i, i + 150).join(",")})`));
     setPren(Object.fromEntries(pr.map((x) => [x.id_reservation, x]))); setBoz(b); setStorni(st); setSel(new Set());
-  }, [tipo, mese]);
+  }, [tipo, mese, sub]);
   useEffect(() => { setBoz(null); carica(); }, [carica]);
 
   const prepara = async () => {
@@ -815,7 +864,7 @@ function Fatture({ modello }) {
           <table>
             <thead><tr>
               <th style={{ width: 30 }}><input type="checkbox" checked={!!tutteSel} onChange={() => setSel(tutteSel ? new Set() : new Set(vis.map((b) => b.id)))} /></th>
-              <th>Intestatario</th><th>Prenotazione</th><th>Righe</th><th className="num">Totale</th><th>Stato</th><th></th>
+              <th>Intestatario</th><th>Prenotazione</th><th>Righe</th><th className="num">Totale</th>{!sub && <th className="num">Ricevuta proprietario</th>}<th>Stato</th><th></th>
             </tr></thead>
             <tbody>
               {vis.map((b) => { const p = pren[b.id_reservation] || {}; const av = b.avvisi || []; return (
@@ -825,6 +874,12 @@ function Fatture({ modello }) {
                   <td><div>{p.appartamento || "—"}</div><div className="muted">{p.cod_reservation} · {dataBreve(p.arrivo)} – {dataBreve(p.partenza)}</div></td>
                   <td style={{ whiteSpace: "normal", minWidth: 220 }}>{(b.righe || []).map((x, k) => <div key={k} className="muted" style={{ fontSize: 11.5 }}>{String(x.descrizione).split(" - ")[0].slice(0, 46)} · {euro(x.lordo ?? (Number(x.imponibile) + Number(x.iva)))}{x.natura_codice ? " (N1)" : ` (${x.iva_pct}%)`}</div>)}</td>
                   <td className="num" style={{ fontWeight: 600 }}>{euro(b.totale)}</td>
+                  {!sub && <td className="num" style={{ whiteSpace: "normal", minWidth: 150 }}>{ricevute[b.id_reservation] ? <>
+                    <div style={{ fontWeight: 600 }}>{euro(ricevute[b.id_reservation].totale)}</div>
+                    <div className="muted" style={{ fontSize: 11.5 }}>cedolare {euro(ricevute[b.id_reservation].dati?.cedolare)} · netto {euro(ricevute[b.id_reservation].dati?.netto_proprietario)}</div>
+                    {(ricevute[b.id_reservation].avvisi || []).filter((a) => /proprietario|tornano/.test(a)).map((a, k) => <div key={k} className="muted" style={{ color: "var(--warn)", fontSize: 11.5 }}>⚠ {a}</div>)}
+                    <button className="btn" style={{ padding: "3px 8px", marginTop: 4 }} onClick={() => stampaRicevuta(ricevute[b.id_reservation], p.cod_reservation)}>PDF</button>
+                  </> : <span className="muted">—</span>}</td>}
                   <td style={{ whiteSpace: "normal", minWidth: 160 }}>
                     <span className={"pill " + (b.stato === "bozza" ? (av.length ? "warn" : "ok") : "acc")}>{b.stato === "su_fic" ? "su Fatture in Cloud" : b.stato}</span>
                     {b.fic_numero && <div className="muted">{b.fic_numero}</div>}
