@@ -858,6 +858,94 @@ function Fatture({ modello }) {
   );
 }
 
+
+/* ───────────────────────────── Controlli ─────────────────────────────
+   Le cose da sistemare, il confronto con i conti di Kross e l'imposta di soggiorno per comune. */
+function Controlli({ modello, vai }) {
+  const [d, setD] = useState(null);
+  const [appSel, setAppSel] = useState(null);
+  const [anno, setAnno] = useState(new Date().getFullYear());
+  useEffect(() => { (async () => {
+    const da = (() => { const x = new Date(); x.setMonth(x.getMonth() - 3); x.setDate(1); return x.toISOString().slice(0, 10); })();
+    const oggi = new Date().toISOString().slice(0, 10);
+    const [regole, app, conf, imp, bozAvv, bon, storni] = await Promise.all([
+      leggi("fat_regole", "?select=id_room_type,modello,confermata,costo_pulizia,pulizie_dipendente,pulizie_proprietario_diretto,commissione"),
+      leggi("kross_appartamenti", "?select=id_room_type,nome_kross,tipo_gestione"),
+      leggiTutto("v_fat_confronto_kross", `?select=*&arrivo=gte.${da}&arrivo=lte.${oggi}&order=arrivo.desc`),
+      leggi("v_fat_imposta_comune", "?select=*"),
+      conta("fat_bozze", "&stato=eq.bozza&avvisi=neq.{}"),
+      conta("v_fin_movimenti_da_abbinare"),
+      conta("v_fat_da_stornare"),
+    ]);
+    setD({ regole, app, conf, imp, bozAvv, bon, storni });
+  })(); }, []);
+  if (!d) return <Vuoto t="Preparo i controlli…" />;
+  const nome = Object.fromEntries(d.app.map((a) => [a.id_room_type, a.nome_kross]));
+  const mieReg = d.regole.filter((r) => (r.modello || "gestione") === modello && nome[r.id_room_type] && !/eliminare/i.test(nome[r.id_room_type]));
+  const nonConf = mieReg.filter((r) => !r.confermata);
+  const senzaPul = mieReg.filter((r) => !r.pulizie_dipendente && !r.pulizie_proprietario_diretto && r.costo_pulizia == null);
+  const senzaProv = modello === "gestione" ? mieReg.filter((r) => r.commissione == null) : [];
+  const todo = [
+    [nonConf.length, "appartamenti con la regola non confermata", "appartamenti", nonConf.map((r) => nome[r.id_room_type])],
+    [senzaPul.length, "appartamenti senza costo pulizia", "appartamenti", senzaPul.map((r) => nome[r.id_room_type])],
+    [senzaProv.length, "appartamenti senza provvigione", "appartamenti", senzaProv.map((r) => nome[r.id_room_type])],
+    [d.bozAvv || 0, "bozze di fattura con avvisi", "fatture", []],
+    [d.storni || 0, "note di credito da fare", "fatture", []],
+    [d.bon || 0, "bonifici Finom non abbinati", "cassa", []],
+  ];
+  const perApp = Object.values(d.conf.reduce((m, r) => {
+    const k = r.id_room_type; m[k] = m[k] || { id: k, nome: r.nome_kross, n: 0, ok: 0, app: 0, kross: 0, righe: [] };
+    const x = m[k]; x.n++; if (Math.abs(Number(r.differenza)) <= 0.05) x.ok++; x.app += Number(r.quota_app) || 0; x.kross += Number(r.quota_kross) || 0; x.righe.push(r); return m;
+  }, {})).sort((a, b) => Math.abs(b.app - b.kross) - Math.abs(a.app - a.kross));
+  const totOk = perApp.reduce((t, x) => t + x.ok, 0), totN = perApp.reduce((t, x) => t + x.n, 0);
+  const sel = perApp.find((x) => x.id === appSel);
+  const anni = [...new Set(d.imp.map((x) => x.anno))].sort().reverse();
+  const imp = d.imp.filter((x) => x.anno === anno && Number(x.imposta) > 0);
+  const comuni = [...new Set(imp.map((x) => x.comune))].sort((a, b) => a.localeCompare(b, "it"));
+  const cella = (c, t) => imp.find((x) => x.comune === c && x.trimestre === t);
+  return (
+    <div style={{ display: "grid", gap: 16 }}>
+      <div className="card" style={{ overflow: "hidden" }}>
+        <div className="sec"><h2>Cose da sistemare</h2><div className="sub">Il riepilogo di quello che blocca o sporca la fatturazione. Clicca per andare a sistemarlo.</div></div>
+        {todo.map(([n, t, dove, nomi], k) => (
+          <div key={k} className="aitem" onClick={() => vai(dove)} style={{ alignItems: "flex-start" }}>
+            <span className={"pill " + (n ? "warn" : "ok")} style={{ minWidth: 34, justifyContent: "center" }}>{n}</span>
+            <div style={{ flex: 1 }}><div>{t}</div>{n > 0 && nomi.length > 0 && <div className="muted" style={{ fontSize: 11.5 }}>{nomi.slice(0, 12).join(" · ")}{nomi.length > 12 ? ` e altri ${nomi.length - 12}` : ""}</div>}</div>
+          </div>))}
+      </div>
+      {modello === "gestione" && <div className="card" style={{ overflow: "hidden" }}>
+        <div className="sec"><h2>Quota proprietario: app e Kross a confronto</h2>
+          <div className="sub">Ultimi 3 mesi, soggiorni già iniziati. {totOk} prenotazioni su {totN} uguali al centesimo. Le differenze vengono quasi sempre da pulizie, quote fisse o addebiti messi a mano in Kross.</div></div>
+        <table><thead><tr><th>Appartamento</th><th className="num">Uguali</th><th className="num">Quota app</th><th className="num">Quota Kross</th><th className="num">Differenza</th></tr></thead><tbody>
+          {perApp.map((x) => <tr key={x.id} className={appSel === x.id ? "sel" : ""} onClick={() => setAppSel(appSel === x.id ? null : x.id)}>
+            <td>{x.nome}</td><td className="num"><span className={"pill " + (x.ok === x.n ? "ok" : "warn")}>{x.ok}/{x.n}</span></td>
+            <td className="num">{euro(x.app)}</td><td className="num">{euro(x.kross)}</td><td className="num" style={{ fontWeight: 600, color: Math.abs(x.app - x.kross) > 1 ? "var(--warn)" : undefined }}>{euro(x.app - x.kross)}</td></tr>)}
+        </tbody></table>
+        {sel && <div className="sec" style={{ background: "#FAFAFB" }}>
+          <h2 style={{ marginBottom: 8 }}>{sel.nome}: prenotazione per prenotazione</h2>
+          <table style={{ fontSize: 12.5 }}><thead><tr><th>Ospite</th><th className="num">Base app</th><th className="num">Base Kross</th><th className="num">Provv. app</th><th className="num">Provv. Kross</th><th className="num">Quota app</th><th className="num">Quota Kross</th><th className="num">Diff.</th></tr></thead><tbody>
+            {sel.righe.map((r) => <tr key={r.id_reservation} style={{ cursor: "default" }}><td>{r.ospite}<div className="muted">{r.cod_reservation} · {dataBreve(r.arrivo)}</div></td>
+              <td className="num">{euro(r.base_app)}</td><td className="num">{euro(r.base_kross)}</td><td className="num">{euro(r.prov_app)}</td><td className="num">{euro(r.prov_kross)}</td>
+              <td className="num">{euro(r.quota_app)}</td><td className="num">{euro(r.quota_kross)}</td><td className="num" style={{ color: Math.abs(r.differenza) > 0.05 ? "var(--warn)" : "#15803D", fontWeight: 600 }}>{euro(r.differenza)}</td></tr>)}
+          </tbody></table>
+        </div>}
+      </div>}
+      <div className="card" style={{ overflow: "hidden" }}>
+        <div className="sec" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+          <div><h2>Imposta di soggiorno per comune</h2><div className="sub">Quanto hanno pagato gli ospiti, per trimestre di check-in. Tutti gli appartamenti, gestioni e sublocazioni.</div></div>
+          <select value={anno} onChange={(e) => setAnno(Number(e.target.value))} style={{ width: 110 }}>{anni.map((a) => <option key={a} value={a}>{a}</option>)}</select>
+        </div>
+        <table><thead><tr><th>Comune</th>{[1, 2, 3, 4].map((t) => <th key={t} className="num">{t}° trimestre</th>)}<th className="num">Anno</th></tr></thead><tbody>
+          {comuni.map((c) => <tr key={c} style={{ cursor: "default" }}><td>{c}</td>{[1, 2, 3, 4].map((t) => { const x = cella(c, t); return <td key={t} className="num">{x ? <>{euro(x.imposta)}<div className="muted" style={{ fontSize: 11 }}>{x.prenotazioni} pren.</div></> : "—"}</td>; })}
+            <td className="num" style={{ fontWeight: 600 }}>{euro(imp.filter((x) => x.comune === c).reduce((t, x) => t + Number(x.imposta), 0))}</td></tr>)}
+          <tr className="tot" style={{ cursor: "default" }}><td style={{ fontWeight: 650 }}>Totale</td>{[1, 2, 3, 4].map((t) => <td key={t} className="num" style={{ fontWeight: 650 }}>{euro(imp.filter((x) => x.trimestre === t).reduce((s2, x) => s2 + Number(x.imposta), 0))}</td>)}<td className="num" style={{ fontWeight: 650 }}>{euro(imp.reduce((s2, x) => s2 + Number(x.imposta), 0))}</td></tr>
+        </tbody></table>
+        <div className="sec hint">Sono gli importi che risultano su Kross: per la dichiarazione conta quanto incassato davvero (esenti e ospiti che non hanno pagato si controllano sul portale del Comune).</div>
+      </div>
+    </div>
+  );
+}
+
 /* ───────────────────────────── Aggiungi / collega appartamenti ─────────────────────────────
    Un appartamento nasce nel CRM come "proprietà" (con proprietario, PM, agente). Quando esiste anche
    su Kross si collega: da lì arrivano le prenotazioni e si impostano i criteri di fatturazione. */
@@ -2996,7 +3084,7 @@ const TEMI = {
   sublocazione: { acc: "#0F766E", acc2: "#E6F4F1", nome: "Sublocazioni", desc: "Appartamenti in affitto a noi · l'incasso è nostro" },
 };
 const TABS = [["panoramica", "Panoramica", "home"], ["prenotazioni", "Prenotazioni", "list"], ["fatture", "Fatture", "doc"], ["rendiconto", "Rendiconto mensile", "doc"], ["margini", "Margini", "chart"], ["statistiche", "Statistiche", "list"], ["cassa", "Cassa", "euro"], ["appartamenti", "Appartamenti", "home"]];
-const TABS_ALTRO = [["persone", "Persone", "user"], ["costi", "Costi", "euro"], ["impostazioni", "Impostazioni", "gear"]];
+const TABS_ALTRO = [["controlli", "Controlli", "check"], ["persone", "Persone", "user"], ["costi", "Costi", "euro"], ["impostazioni", "Impostazioni", "gear"]];
 
 export default function Fatturazione() {
   const [tab, setTab] = useState("panoramica");
@@ -3063,6 +3151,7 @@ export default function Fatturazione() {
       {tab === "panoramica" && <Panoramica key={modello} modello={modello} idsModello={idsModello} vai={vai} />}
       {tab === "prenotazioni" && <Prenotazioni modello={modello} />}
       {tab === "fatture" && <Fatture key={modello} modello={modello} />}
+      {tab === "controlli" && <Controlli key={modello} modello={modello} vai={vai} />}
       {tab === "appartamenti" && <Appartamenti modello={modello} apri={apri} />}
       {tab === "margini" && <Margini modello={modello} />}
       {tab === "statistiche" && <Statistiche modello={modello} />}
