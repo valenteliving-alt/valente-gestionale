@@ -90,7 +90,8 @@ export const handler = async (event) => {
         type: "proforma", date: oggi, currency: { id: "EUR" }, language: { code: "it", name: "Italiano" },
         subject: "PROVA dall'app Fatturazione",
         entity: { name: i.denominazione || "Ospite", email: i.email || "", tax_code: i.codice_fiscale || "", vat_number: i.partita_iva || "",
-          address_street: i.indirizzo || "", address_city: i.citta || "", address_postal_code: i.cap || "" },
+          address_street: i.indirizzo || "", address_city: i.citta || "", address_postal_code: i.cap || "",
+          country_iso: i.nazione || undefined, type: "person" },
         items_list: righe.map((x) => ({ name: x.descrizione, qty: 1, net_price: Number(x.imponibile), vat: { id: iva(x.iva_pct).id } })),
       } };
       // Il totale lo calcola Fatture in Cloud (arrotondamenti suoi), poi una sola scadenza con quell'importo.
