@@ -505,6 +505,8 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
       leggi("fat_bozze", `?id_reservation=eq.${r.id_reservation}&select=id,tipo,stato,totale,fic_numero,righe,imponibile,iva,intestatario,avvisi`),
     ]).then(([i, b]) => { setInt(i[0] || null); setBoz(b); });
   }, [r.id_reservation]);
+  const [inc, setInc] = useState(null);
+  useEffect(() => { setInc(null); leggi("v_fin_incasso_prenotazione", `?id_reservation=eq.${r.id_reservation}&select=*&order=data`).then(setInc); }, [r.id_reservation]);
   const [lavBoz, setLavBoz] = useState(""); const [msgBoz, setMsgBoz] = useState("");
   const ricaricaBozze = () => leggi("fat_bozze", `?id_reservation=eq.${r.id_reservation}&select=id,tipo,stato,totale,fic_numero,righe,imponibile,iva,intestatario,avvisi`).then(setBoz);
   /* Sublocazione: la bozza la costruisce il database con le regole dell'appartamento (alloggio, pulizie, extra, imposta N1). */
@@ -539,6 +541,12 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
           {(r.avvisi || []).length > 0 && (
             <div className="sec"><div className="note warn"><Ico n="warn" /><div>{r.avvisi.map((a, i) => <div key={i}>{a}</div>)}</div></div></div>
           )}
+          <div className="sec">
+            <h2 style={{ marginBottom: 8 }}>Incasso</h2>
+            {inc === null ? <div className="muted">Carico…</div> : inc.length ? inc.map((x, k) => (
+              <div className="row" key={k}><span><span className="pill ok">pagata</span> il {dataIt(x.data)} · bonifico {x.canale || ""} {x.certezza !== "sicuro" ? <span className="muted">({x.certezza})</span> : ""}</span><span>{euro(x.importo)}</span></div>
+            )) : <div className="row"><span><span className="pill warn">non ancora abbinata</span> <span className="muted">nessun bonifico Finom collegato{r.partenza > new Date().toISOString().slice(0, 10) ? " · soggiorno non ancora finito" : ""}</span></span><span /></div>}
+          </div>
           <div className="sec">
             <h2 style={{ marginBottom: 10 }}>Dove vanno i soldi</h2>
             {conto && <BarraSoldi r={r} c={conto} grande />}
@@ -2750,11 +2758,28 @@ function Cassa() {
           </table>
         </div>
       )}
+      <BonificiFinom />
     </div>
   );
 }
 
 
+
+/* Bonifici entrati su Finom: quali sono abbinati a prenotazioni e quali no. */
+function BonificiFinom() {
+  const [d, setD] = useState(null);
+  useEffect(() => { Promise.all([leggi("v_fin_movimenti_da_abbinare", "?select=*&order=data.desc"), leggi("fin_movimenti", "?select=eseguito&order=eseguito.desc&limit=1"), conta("v_fin_incasso_prenotazione")]).then(([x, u, n]) => setD({ x, ultimo: u[0]?.eseguito, n })); }, []);
+  if (!d) return null;
+  return (
+    <div className="card" style={{ overflow: "hidden" }}>
+      <div className="sec"><h2>Bonifici da abbinare</h2>
+        <div className="sub">Entrate su Finom che non tornano con nessuna prenotazione. {d.n ?? 0} incassi già abbinati alle prenotazioni. Ultimo movimento caricato: {d.ultimo ? dataIt(String(d.ultimo).slice(0, 10)) : "—"}.</div></div>
+      {d.x.length ? <table><thead><tr><th>Data</th><th>Da</th><th>Tipo</th><th className="num">Importo</th><th className="num">Non abbinato</th></tr></thead><tbody>
+        {d.x.map((m) => <tr key={m.id} style={{ cursor: "default" }}><td>{dataIt(m.data)}</td><td style={{ whiteSpace: "normal" }}>{m.controparte || "—"}<div className="muted">{String(m.descrizione || "").slice(0, 80)}</div></td><td>{m.tipo || "—"}</td><td className="num">{euro(m.importo)}</td><td className="num" style={{ color: "var(--warn)", fontWeight: 600 }}>{euro(m.resto)}</td></tr>)}
+      </tbody></table> : <Vuoto t="Nessun bonifico in sospeso." />}
+    </div>
+  );
+}
 
 /* Costo che l'impresa ci fattura per ogni pulizia, tutti gli appartamenti in una tabella. */
 function CostiPulizia() {
