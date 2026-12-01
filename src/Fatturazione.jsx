@@ -700,6 +700,7 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
                 {(b.righe || []).map((x, k) => <div className="row" key={k}><span>{x.descrizione} <span className="muted">· {euro(x.imponibile)} + IVA {x.iva_pct}%</span></span><span>{euro((Number(x.imponibile) || 0) + (Number(x.iva) || 0))}</span></div>)}
                 <div className="row tot"><span style={{ color: "var(--ink)" }}>Totale <span className="muted">· imponibile {euro(b.imponibile)} + IVA {euro(b.iva)}</span></span><span>{euro(b.totale)}</span></div>
                 {(b.avvisi || []).map((x, k) => <div key={k} className="hint" style={{ color: "var(--warn)" }}>⚠ {x}</div>)}
+                <button className="btn" style={{ marginTop: 6, marginRight: 6 }} onClick={() => stampaFattura(b, r.cod_reservation)}>Anteprima fattura</button>
                 {b.fic_numero ? <div className="hint">Su Fatture in Cloud: {b.fic_numero}</div>
                   : b.stato === "bozza" && <button className="btn" style={{ marginTop: 6 }} disabled={!!lavBoz} onClick={() => creaProforma(b)}>{lavBoz === b.id ? "Creo…" : "Crea proforma su Fatture in Cloud"}</button>}
                 </>}
@@ -737,6 +738,28 @@ function stampaRicevuta(b, cod) {
     <div class="nota">Operazione esclusa dal campo di applicazione dell'IVA: corrispettivo di locazione breve.<br>
     Sul corrispettivo Valente Living SRL, intermediario incaricato dell'incasso, opera la ritenuta del ${esc(d.cedolare_pct ?? 21)}% a titolo di cedolare secca in qualità di sostituto d'imposta (art. 4, D.L. 50/2017).</div>
     <div class="firma">Firma del locatore<br><br>______________________________</div>
+    <p><button onclick="print()">Stampa / salva PDF</button></p></body></html>`);
+  w.document.close();
+}
+/* Anteprima della fattura elettronica di Valente (dalla bozza): solo per vederla, non ha valore fiscale. */
+function stampaFattura(b, cod) {
+  const o = b.intestatario || {}, f = (n) => "€ " + (Number(n) || 0).toFixed(2).replace(".", ",");
+  const w = window.open("", "_blank");
+  if (!w) return;
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Fattura ${esc(cod)}</title><style>
+    body{font-family:Georgia,serif;color:#222;max-width:760px;margin:40px auto;padding:0 24px;font-size:14px;line-height:1.5}
+    h1{font-size:20px;margin:0 0 4px}.m{color:#666;font-size:12px}.box{display:flex;gap:24px;margin:28px 0}
+    .box>div{flex:1;border:1px solid #ccc;border-radius:6px;padding:12px}.box b{display:block;font-size:11px;text-transform:uppercase;color:#888;margin-bottom:4px}
+    table{width:100%;border-collapse:collapse}th{text-align:left;font-size:11px;text-transform:uppercase;color:#888;border-bottom:2px solid #222;padding:6px}
+    td{padding:9px 6px;border-bottom:1px solid #ddd}.n{text-align:right;white-space:nowrap}.tot td{font-weight:bold;border-bottom:2px solid #222}
+    .ant{background:#fff4d6;border:1px solid #e6c35c;padding:8px 12px;border-radius:6px;font-size:12px;margin-bottom:20px}@media print{button{display:none}}</style></head><body>
+    <div class="ant">ANTEPRIMA della bozza — la fattura vera si emette da Fatture in Cloud.</div>
+    <h1>FATTURA</h1><div class="m">Prenotazione ${esc(cod)}${b.fic_numero ? " · proforma " + esc(b.fic_numero) : ""}</div>
+    <div class="box"><div><b>Emittente</b>Valente Living SRL<br>Via di Valdibrana 175, 51100 Pistoia (PT)<br>P.IVA 02123860476</div>
+    <div><b>Cliente</b>${esc(o.denominazione)}<br>${o.partita_iva ? "P.IVA " + esc(o.partita_iva) + "<br>" : ""}${o.codice_fiscale ? "C.F. " + esc(o.codice_fiscale) + "<br>" : ""}${esc([o.indirizzo, o.cap, o.citta, o.nazione && o.nazione !== "IT" ? o.nazione : ""].filter(Boolean).join(", "))}${o.codice_sdi ? "<br>SDI " + esc(o.codice_sdi) : ""}</div></div>
+    <table><tr><th>Descrizione</th><th class="n">Imponibile</th><th class="n">IVA</th><th class="n">Totale</th></tr>
+    ${(b.righe || []).map((x) => `<tr><td>${esc(x.descrizione)}</td><td class="n">${f(x.imponibile)}</td><td class="n">${x.natura_codice ? "esente " + esc(x.natura_codice) : esc(x.iva_pct) + "% · " + f(x.iva)}</td><td class="n">${f((Number(x.imponibile) || 0) + (Number(x.iva) || 0))}</td></tr>`).join("")}
+    <tr class="tot"><td>Totale fattura</td><td class="n">${f(b.imponibile)}</td><td class="n">${f(b.iva)}</td><td class="n">${f(b.totale)}</td></tr></table>
     <p><button onclick="print()">Stampa / salva PDF</button></p></body></html>`);
   w.document.close();
 }
@@ -847,7 +870,8 @@ function Fatture({ modello }) {
       </div>
       {msg && <div className="note"><Ico n="check" />{msg}</div>}
       <div className="kpis">
-        <Kpi t="Bozze del mese" v={boz.length} n={euro(tot)} />
+        <Kpi t="Fatture elettroniche del mese" v={boz.length} n={euro(tot)} />
+        {!sub && <Kpi t="Ricevute dei proprietari" v={Object.keys(ricevute).length} n={euro(Object.values(ricevute).reduce((t, x) => t + (Number(x.totale) || 0), 0))} />}
         <Kpi t="Pronte" v={pulite.length} n="senza avvisi" tono="ok" />
         <Kpi t="Con avvisi" v={boz.length - pulite.length} n="da controllare" tono={boz.length - pulite.length ? "warn" : "ok"} />
         <Kpi t="Dati ospite mancanti" v={conDati.length} n="vedi sotto" tono={conDati.length ? "warn" : "ok"} />
@@ -864,7 +888,7 @@ function Fatture({ modello }) {
           <table>
             <thead><tr>
               <th style={{ width: 30 }}><input type="checkbox" checked={!!tutteSel} onChange={() => setSel(tutteSel ? new Set() : new Set(vis.map((b) => b.id)))} /></th>
-              <th>Intestatario</th><th>Prenotazione</th><th>Righe</th><th className="num">Totale</th>{!sub && <th className="num">Ricevuta proprietario</th>}<th>Stato</th><th></th>
+              <th>Intestatario</th><th>Prenotazione</th><th>Righe</th><th className="num">Fattura elettronica (Valente)</th>{!sub && <th className="num">Ricevuta proprietario</th>}{!sub && <th className="num">Pagato dall'ospite</th>}<th>Stato</th><th></th>
             </tr></thead>
             <tbody>
               {vis.map((b) => { const p = pren[b.id_reservation] || {}; const av = b.avvisi || []; return (
@@ -873,13 +897,16 @@ function Fatture({ modello }) {
                   <td style={{ whiteSpace: "normal" }}><div style={{ fontWeight: 500 }}>{b.intestatario?.denominazione || "—"}</div><div className="muted">{[b.intestatario?.citta, b.intestatario?.nazione, b.intestatario?.codice_fiscale].filter(Boolean).join(" · ") || "dati mancanti"}</div></td>
                   <td><div>{p.appartamento || "—"}</div><div className="muted">{p.cod_reservation} · {dataBreve(p.arrivo)} – {dataBreve(p.partenza)}</div></td>
                   <td style={{ whiteSpace: "normal", minWidth: 220 }}>{(b.righe || []).map((x, k) => <div key={k} className="muted" style={{ fontSize: 11.5 }}>{String(x.descrizione).split(" - ")[0].slice(0, 46)} · {euro(x.lordo ?? (Number(x.imponibile) + Number(x.iva)))}{x.natura_codice ? " (N1)" : ` (${x.iva_pct}%)`}</div>)}</td>
-                  <td className="num" style={{ fontWeight: 600 }}>{euro(b.totale)}</td>
+                  <td className="num" style={{ whiteSpace: "nowrap" }}><div style={{ fontWeight: 600 }}>{euro(b.totale)}</div>
+                    <div className="muted" style={{ fontSize: 11.5 }}>{euro(b.imponibile)} + IVA {euro(b.iva)}</div>
+                    <button className="btn" style={{ padding: "3px 8px", marginTop: 4 }} onClick={() => stampaFattura(b, p.cod_reservation)}>Vedi</button></td>
                   {!sub && <td className="num" style={{ whiteSpace: "normal", minWidth: 150 }}>{ricevute[b.id_reservation] ? <>
                     <div style={{ fontWeight: 600 }}>{euro(ricevute[b.id_reservation].totale)}</div>
                     <div className="muted" style={{ fontSize: 11.5 }}>cedolare {euro(ricevute[b.id_reservation].dati?.cedolare)} · netto {euro(ricevute[b.id_reservation].dati?.netto_proprietario)}</div>
                     {(ricevute[b.id_reservation].avvisi || []).filter((a) => /proprietario|tornano/.test(a)).map((a, k) => <div key={k} className="muted" style={{ color: "var(--warn)", fontSize: 11.5 }}>⚠ {a}</div>)}
-                    <button className="btn" style={{ padding: "3px 8px", marginTop: 4 }} onClick={() => stampaRicevuta(ricevute[b.id_reservation], p.cod_reservation)}>PDF</button>
+                    <button className="btn" style={{ padding: "3px 8px", marginTop: 4 }} onClick={() => stampaRicevuta(ricevute[b.id_reservation], p.cod_reservation)}>Vedi</button>
                   </> : <span className="muted">—</span>}</td>}
+                  {!sub && <td className="num">{ricevute[b.id_reservation]?.dati?.pagato_ospite != null ? euro(ricevute[b.id_reservation].dati.pagato_ospite) : "—"}</td>}
                   <td style={{ whiteSpace: "normal", minWidth: 160 }}>
                     <span className={"pill " + (b.stato === "bozza" ? (av.length ? "warn" : "ok") : "acc")}>{b.stato === "su_fic" ? "su Fatture in Cloud" : b.stato}</span>
                     {b.fic_numero && <div className="muted">{b.fic_numero}</div>}
