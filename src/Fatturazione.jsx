@@ -70,7 +70,7 @@ const canale = (c) => CANALI[String(c || "").toUpperCase()] || ["#94A3B8", c || 
 /* ───────────────────────────── stile ───────────────────────────── */
 
 const CSS = `
-.fx{--ink:#0F172A;--ink2:#334155;--mute:#64748B;--faint:#94A3B8;--line:#E5E7EB;--line2:#F1F5F9;--card:#fff;
+.fx{--cream:#F6F7F9;--cd:#ECEEF3;--black:#0F172A;--gold:#6366F1;--white:#fff;--gray:#64748B;--gl:#E2E8F0;--red:#E11D48;--ink:#0F172A;--ink2:#334155;--mute:#64748B;--faint:#94A3B8;--line:#E5E7EB;--line2:#F1F5F9;--card:#fff;
   --acc:#4F46E5;--acc2:#EEF2FF;--ok:#047857;--okbg:#ECFDF5;--warn:#B45309;--warnbg:#FFFBEB;--err:#B91C1C;--errbg:#FEF2F2;
   font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);font-size:13.5px;line-height:1.45;-webkit-font-smoothing:antialiased}
 .fx *{box-sizing:border-box}
