@@ -512,7 +512,7 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
   /* Sublocazione: la bozza la costruisce il database con le regole dell'appartamento (alloggio, pulizie, extra, imposta N1). */
   const creaBozza = async () => {
     setLavBoz("bozza"); setMsgBoz("");
-    const x = await fetch(`${SUPABASE_URL}/rest/v1/rpc/fat_crea_bozza_sublocazione`, { method: "POST", headers: intest({ "Content-Type": "application/json" }), body: JSON.stringify({ p_id: r.id_reservation }) });
+    const x = await fetch(`${SUPABASE_URL}/rest/v1/rpc/fat_crea_bozza`, { method: "POST", headers: intest({ "Content-Type": "application/json" }), body: JSON.stringify({ p_id: r.id_reservation }) });
     setLavBoz(""); if (!x.ok) setMsgBoz("Bozza non creata: " + ((await x.json().catch(() => ({}))).message || x.status)); else ricaricaBozze();
   };
   /* Proforma di prova su Fatture in Cloud: non è fiscale, non va allo SdI. */
@@ -716,7 +716,7 @@ const rpc = async (fn, args) => {
   if (!r.ok) throw new Error(j?.message || `Errore ${r.status}`);
   return j;
 };
-const AVVISI_DATI = (a) => /dati dell'ospite|indirizzo|codice fiscale/i.test(a);
+const AVVISI_DATI = (a) => /dati dell'ospite|nome dell'ospite|indirizzo|codice fiscale|paese|città|CAP|partita IVA/i.test(a);
 function messaggioDati(p) {
   const it = !p.lingua || String(p.lingua).toLowerCase().startsWith("it");
   return it
@@ -1661,6 +1661,8 @@ function Impostazioni({ stato, sincronizza, lavoro, esitoSync }) {
             ["Gestione", "All'ospite fattura Valente Living: commissioni OTA, pulizie e provvigione. Valente fa da sostituto d'imposta su tutte le gestioni."],
             ["Imposta di soggiorno", "Sempre su una riga separata, IVA 0%, natura «Esclusa ex art. 15» (N1). Sta nel totale del documento ma non nell'imponibile e non è un nostro ricavo."],
             ["Importi", "Sempre sull'importo lordo pagato dall'ospite, non sul netto dopo le commissioni OTA."],
+            ["Ospite straniero", "Codice destinatario XXXXXXX, niente codice fiscale italiano, CAP 00000 e provincia EE (il CAP vero resta nell'indirizzo), paese con la sigla ISO. Servono nome, indirizzo, città e paese. Azienda estera: serve il VAT number. Una copia PDF va mandata all'ospite per email."],
+            ["Ospite italiano", "Privato: codice destinatario 0000000 e codice fiscale di 16 caratteri. Azienda: partita IVA di 11 cifre e codice SDI o PEC. Sempre indirizzo, CAP di 5 cifre e città."],
             ["Da confermare", "Nelle gestioni, ora che fattura Valente all'ospite: stesso schema di righe e imposta di soggiorno esclusa art. 15."],
           ].map(([k, v]) => <div className="row" key={k} style={{ alignItems: "flex-start", gap: 16 }}><span style={{ color: "var(--ink)", fontWeight: 600, minWidth: 150 }}>{k}</span><span style={{ textAlign: "left", flex: 1 }}>{v}</span></div>)}
         </div>

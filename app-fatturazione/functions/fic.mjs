@@ -95,9 +95,13 @@ export const handler = async (event) => {
       const doc = { data: {
         type: "proforma", date: oggi, currency: { id: "EUR" }, language: { code: "it", name: "Italiano" },
         subject: "PROVA dall'app Fatturazione",
-        entity: { name: i.denominazione || "Ospite", email: i.email || "", tax_code: i.codice_fiscale || "", vat_number: i.partita_iva || "",
-          address_street: i.indirizzo || "", address_city: i.citta || "", address_postal_code: i.cap || "",
-          country_iso: i.nazione || undefined, type: "person" },
+        entity: i.estero
+          ? { name: i.denominazione || "Ospite", email: i.email || "", vat_number: i.partita_iva || "", tax_code: "", ei_code: "XXXXXXX",
+              address_street: [i.indirizzo, i.cap_estero].filter(Boolean).join(" "), address_city: i.citta || "", address_postal_code: "00000", address_province: "EE",
+              country_iso: i.nazione, type: i.tipo === "azienda" ? "company" : "person" }
+          : { name: i.denominazione || "Ospite", email: i.email || "", vat_number: i.partita_iva || "", tax_code: i.codice_fiscale || "", ei_code: i.codice_sdi || "0000000",
+              certified_email: i.pec || "", address_street: i.indirizzo || "", address_city: i.citta || "", address_postal_code: i.cap || "", address_province: i.provincia || "",
+              country_iso: "IT", type: i.tipo === "pa" ? "pa" : i.tipo === "azienda" ? "company" : "person" },
         items_list: righe.map((x) => ({ name: x.descrizione, qty: 1, net_price: Number(x.imponibile), vat: { id: iva(x.iva_pct, x.natura_codice).id } })),
       } };
       // Il totale lo calcola Fatture in Cloud (arrotondamenti suoi), poi una sola scadenza con quell'importo.
