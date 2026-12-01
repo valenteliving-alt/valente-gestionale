@@ -81,7 +81,10 @@ export const handler = async (event) => {
       if (!az) return risp(200, { ok: false, errore: "Azienda non trovata su Fatture in Cloud." });
       const vt = await fic(`/c/${az.id}/info/vat_types`).catch((e) => { throw new Error("Lettura aliquote IVA (permesso Impostazioni): " + e.message); });
       // Con natura (es. N1, imposta di soggiorno esclusa art. 15) si cerca l'aliquota 0% con quella natura.
-      const ivaNat = (nat) => (vt?.data || []).find((v) => Number(v.value) === 0 && String(v.ei_type || "").toUpperCase() === String(nat).toUpperCase());
+      const zero = (vt?.data || []).filter((v) => Number(v.value) === 0 && !v.is_disabled);
+      const ivaNat = (nat) => zero.find((v) => String(v.ei_type || "").toUpperCase() === String(nat).toUpperCase())
+        || zero.find((v) => String(v.description || "").toUpperCase().includes(`(${String(nat).toUpperCase()})`))
+        || (String(nat).toUpperCase() === "N1" ? zero.find((v) => /escl\w*\.?\s+(ex\.?\s+)?art\.?\s*15/i.test(v.description || "")) : null);
       const iva0 = (pct) => (vt?.data || []).find((v) => Number(v.value) === Number(pct) && !v.is_disabled && !v.ei_type) || (vt?.data || []).find((v) => Number(v.value) === Number(pct));
       const oggi = new Date().toISOString().slice(0, 10);
       const righe = b.righe || [];
