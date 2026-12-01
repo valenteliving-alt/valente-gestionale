@@ -92,7 +92,6 @@ export const handler = async (event) => {
         entity: { name: i.denominazione || "Ospite", email: i.email || "", tax_code: i.codice_fiscale || "", vat_number: i.partita_iva || "",
           address_street: i.indirizzo || "", address_city: i.citta || "", address_postal_code: i.cap || "" },
         items_list: righe.map((x) => ({ name: x.descrizione, qty: 1, net_price: Number(x.imponibile), vat: { id: iva(x.iva_pct).id } })),
-        payments_list: [{ amount: Number(b.totale), due_date: oggi, status: "not_paid" }],
       } };
       const c = await fic(`/c/${az.id}/issued_documents`, doc).catch((e) => { throw new Error("Creazione proforma (permesso Proforma): " + e.message); });
       const id = c?.data?.id;
