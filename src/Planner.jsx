@@ -60,7 +60,7 @@ const giorno = (d) => (d ? new Date(d + "T00:00:00") : null);
 const iso = (d) => d.toISOString().slice(0, 10);
 const dataIt = (d) => (d ? new Date(d + "T00:00:00").toLocaleDateString("it-IT", { day: "2-digit", month: "short", year: "numeric" }) : "—");
 
-export default function Planner({ compatto = false, soloAppartamenti = null } = {}) {
+export default function Planner({ compatto = false, soloAppartamenti = null, onApri = null } = {}) {
   const oggi = new Date();
   const [anno, setAnno] = useState(oggi.getFullYear());
   const [mese, setMese] = useState(oggi.getMonth());
@@ -260,7 +260,7 @@ export default function Planner({ compatto = false, soloAppartamenti = null } = 
                     const scoperta = colori === "canale" && partita && !r.fatturata;
                     return (
                       <div key={r.id_reservation}
-                        onClick={() => setScelta(r)}
+                        onClick={() => { setScelta(r); if (onApri) onApri(r); }}
                         title={`${r.ospite} · ${dataIt(r.arrivo)} → ${dataIt(r.partenza)} · ${euro(r.totale_addebiti)} · ${r.fatturata ? `fattura n. ${r.doc_numero}` : "senza fattura"}`}
                         style={{
                           position: "absolute", left: da * LARG + 2, width: larg * LARG - 4,
@@ -287,7 +287,7 @@ export default function Planner({ compatto = false, soloAppartamenti = null } = 
         </div>
       )}
 
-      {scelta && <Dettaglio r={scelta} onChiudi={() => setScelta(null)} />}
+      {scelta && !onApri && <Dettaglio r={scelta} onChiudi={() => setScelta(null)} />}
     </div>
   );
 }

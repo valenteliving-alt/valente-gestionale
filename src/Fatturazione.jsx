@@ -2651,7 +2651,14 @@ function GraficoMesi({ dati }) {
 }
 
 function Panoramica({ modello, idsModello, vai }) {
-  const { ana, pronto, conto } = useBasi();
+  const { ana, pronto, conto, pul, caricaPulizie } = useBasi();
+  const [aperta, setAperta] = useState(null);
+  /* Dal planner si apre lo stesso dettaglio della scheda Prenotazioni (dove vanno i soldi, rendicontazione). */
+  const apriDaPlanner = useCallback(async (p) => {
+    const x = await leggi("v_fat_prenotazione", `?id_reservation=eq.${p.id_reservation}&select=*`);
+    if (x[0]) setAperta(x[0]);
+  }, []);
+  const chiudiAperta = useCallback(() => setAperta(null), []);
   const [righe, setRighe] = useState(null);
   const [affitti, setAffitti] = useState(new Set());
   const oggi = new Date();
@@ -2679,7 +2686,8 @@ function Panoramica({ modello, idsModello, vai }) {
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
-      <div className="card" style={{ padding: 16 }}><Planner compatto soloAppartamenti={idsModello} /></div>
+      <div className="card" style={{ padding: 16 }}><Planner compatto soloAppartamenti={idsModello} onApri={apriDaPlanner} /></div>
+      {aperta && <DettaglioPrenotazione r={aperta} a={ana[aperta.id_room_type]} chiudi={chiudiAperta} conto={conto(aperta)} costoSalvato={pul[aperta.id_reservation]} salvato={async () => { await caricaPulizie(); apriDaPlanner(aperta); }} />}
       {!dati ? <Vuoto t="Preparo la panoramica…" /> : <>
         <div className="kpis">
           <Kpi t={`Prenotazioni di ${MESI[oggi.getMonth()]}`} v={dati.cur.n} n={`${dati.cur.notti} notti`} />
