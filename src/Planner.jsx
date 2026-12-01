@@ -155,10 +155,10 @@ export default function Planner({ compatto = false, soloAppartamenti = null, onA
 
       {/* Il riepilogo. La riga rossa è il motivo per cui questo planner esiste. */}
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 14 }}>
-        <Riquadro titolo="Prenotazioni" valore={conti.totali} nota="che toccano il mese" />
-        <Riquadro titolo="Valore" valore={euro(conti.incasso)} nota="totale addebiti" />
-        <Riquadro titolo="Pulizie" valore={euro(conti.pulizie)} nota="addebitate agli ospiti" />
-        <Riquadro titolo="Da fatturare" valore={conti.scoperte}
+        <Riquadro titolo="Prenotazioni" valore={conti.totali} nota="che toccano il mese" info="Tutte le prenotazioni che hanno almeno una notte nel mese che stai guardando, anche se iniziano il mese prima o finiscono il mese dopo." />
+        <Riquadro titolo="Valore" valore={euro(conti.incasso)} nota="totale addebiti" info="Quanto pagano in tutto gli ospiti di queste prenotazioni (soggiorno, pulizie ed extra), come risulta su Kross." />
+        <Riquadro titolo="Pulizie" valore={euro(conti.pulizie)} nota="addebitate agli ospiti" info="La somma dei costi di pulizia fatti pagare agli ospiti in queste prenotazioni. Non è quanto paghiamo noi alle ditte." />
+        <Riquadro titolo="Da fatturare" valore={conti.scoperte} info="Soggiorni già finiti (l'ospite è già uscito) che su Kross non hanno ancora una fattura. La cifra sotto è quanto hanno pagato in tutto quegli ospiti. In rosso nel planner; spunta «Solo quelle senza fattura» per vedere solo quelle."
           nota={conti.scoperte ? euro(conti.euroScoperti) + " già partite" : "tutto in regola"}
           allarme={conti.scoperte > 0} />
       </div>
@@ -292,16 +292,22 @@ export default function Planner({ compatto = false, soloAppartamenti = null, onA
   );
 }
 
-function Riquadro({ titolo, valore, nota, allarme }) {
+function Riquadro({ titolo, valore, nota, allarme, info }) {
+  const [aperto, setAperto] = useState(false);
   return (
     <div style={{
-      flex: "1 1 150px", padding: "11px 14px", borderRadius: 10,
+      flex: "1 1 150px", padding: "11px 14px", borderRadius: 10, position: "relative",
       background: allarme ? "rgba(217,48,37,.07)" : "var(--white)",
       border: "1px solid " + (allarme ? "rgba(217,48,37,.3)" : "var(--cd)"),
     }}>
-      <div style={{ fontSize: 10.5, color: "var(--gray)", textTransform: "uppercase", letterSpacing: ".04em" }}>{titolo}</div>
+      <div style={{ fontSize: 10.5, color: "var(--gray)", textTransform: "uppercase", letterSpacing: ".04em", display: "flex", alignItems: "center", gap: 6 }}>
+        {titolo}
+        {info && <button type="button" title={info} onClick={() => setAperto(!aperto)} aria-label={"Cosa vuol dire " + titolo}
+          style={{ width: 16, height: 16, borderRadius: "50%", border: "1px solid var(--gray)", background: aperto ? "var(--gray)" : "transparent", color: aperto ? "#fff" : "var(--gray)", fontSize: 10, fontWeight: 700, fontStyle: "italic", fontFamily: "Georgia,serif", lineHeight: "14px", padding: 0, cursor: "pointer", textTransform: "none" }}>i</button>}
+      </div>
       <div style={{ fontSize: 21, fontWeight: 700, color: allarme ? "#C5221F" : "inherit", lineHeight: 1.25 }}>{valore}</div>
       <div style={{ fontSize: 11, color: "var(--gray)" }}>{nota}</div>
+      {aperto && <div style={{ fontSize: 11.5, color: "var(--ink2, #334155)", marginTop: 6, paddingTop: 6, borderTop: "1px solid var(--cd)", lineHeight: 1.4 }}>{info}</div>}
     </div>
   );
 }

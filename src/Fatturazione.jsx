@@ -162,9 +162,17 @@ const Ico = ({ n, s = 16 }) => (
   <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: "none" }}><path d={ICONE[n]} /></svg>
 );
 
-const Kpi = ({ t, v, n, tono }) => (
+function InfoI({ testo, t }) {
+  const [a, setA] = useState(false);
+  return <>
+    <button type="button" title={testo} aria-label={"Cosa vuol dire " + t} onClick={() => setA(!a)}
+      style={{ width: 16, height: 16, borderRadius: "50%", border: "1px solid var(--mute)", background: a ? "var(--mute)" : "transparent", color: a ? "#fff" : "var(--mute)", fontSize: 10, fontWeight: 700, fontStyle: "italic", fontFamily: "Georgia,serif", lineHeight: "14px", padding: 0, marginLeft: 6, cursor: "pointer", verticalAlign: "middle" }}>i</button>
+    {a && <div style={{ fontSize: 11.5, color: "var(--ink2)", fontWeight: 400, textTransform: "none", letterSpacing: 0, marginTop: 6, lineHeight: 1.4 }}>{testo}</div>}
+  </>;
+}
+const Kpi = ({ t, v, n, tono, info }) => (
   <div className="card kpi">
-    <div className="t">{t}</div>
+    <div className="t">{t}{info && <InfoI testo={info} t={t} />}</div>
     <div className="v" style={{ color: tono === "warn" ? "var(--warn)" : tono === "ok" ? "var(--ok)" : undefined }}>{v}</div>
     {n && <div className="n">{n}</div>}
   </div>
@@ -416,7 +424,7 @@ function Prenotazioni({ modello }) {
     <div style={{ display: "grid", gap: 16 }}>
       <div className="kpis">
         <Kpi t="Prenotazioni" v={filtrate.length.toLocaleString("it-IT")} n={nFiltri ? `${nFiltri} filtri attivi` : "nessun filtro"} />
-        <Kpi t="Pagato dagli ospiti" v={euro(tot.ospite)} />
+        <Kpi info="Quanto hanno pagato in tutto gli ospiti dei soggiorni del mese (senza imposta di soggiorno). Deve essere uguale a fatture elettroniche + ricevute dei proprietari." t="Pagato dagli ospiti" v={euro(tot.ospite)} />
         {sub ? <>
           <Kpi t="Commissioni OTA" v={euro(tot.ota)} />
         </> : <>
@@ -878,10 +886,10 @@ function Fatture({ modello }) {
       {msg && <div className="note"><Ico n="check" />{msg}</div>}
       <div className="kpis">
         {!sub && <Kpi t="Pagato dagli ospiti" v={euro(Object.values(ricevute).reduce((t, x) => t + (Number(x.dati?.pagato_ospite) || 0), 0))} n="soggiorni del mese" />}
-        <Kpi t="Fatture elettroniche" v={euro(tot)} n={`${boz.length} fatture di Valente`} />
-        {!sub && <Kpi t="Ricevute proprietari" v={euro(Object.values(ricevute).reduce((t, x) => t + (Number(x.totale) || 0), 0))} n={`${Object.keys(ricevute).length} ricevute`} />}
-        <Kpi t="Pronte" v={pulite.length} n={`da sistemare: ${boz.length - pulite.length}`} tono={pulite.length ? "ok" : undefined} />
-        <Kpi t="Dati ospite mancanti" v={conDati.length} n="vedi sotto" tono={conDati.length ? "warn" : "ok"} />
+        <Kpi info="Le fatture di Valente agli ospiti: commissione del portale, pulizie e nostra provvigione, con IVA. Totale del mese." t="Fatture elettroniche" v={euro(tot)} n={`${boz.length} fatture di Valente`} />
+        {!sub && <Kpi info="Le ricevute che il proprietario fa all'ospite per il resto dell'importo, cedolare compresa. Noi versiamo la cedolare per lui e gli bonifichiamo il netto." t="Ricevute proprietari" v={euro(Object.values(ricevute).reduce((t, x) => t + (Number(x.totale) || 0), 0))} n={`${Object.keys(ricevute).length} ricevute`} />}
+        <Kpi info="Fatture senza nessun avviso: si possono approvare e mandare su Fatture in Cloud. Le altre hanno qualcosa da sistemare, scritto in arancione nella riga." t="Pronte" v={pulite.length} n={`da sistemare: ${boz.length - pulite.length}`} tono={pulite.length ? "ok" : undefined} />
+        <Kpi info="Fatture a cui mancano dati dell'ospite (indirizzo, codice fiscale, paese…). Sotto trovi il messaggio già pronto da mandargli in chat." t="Dati ospite mancanti" v={conDati.length} n="vedi sotto" tono={conDati.length ? "warn" : "ok"} />
       </div>
       <div className="card" style={{ overflow: "hidden" }}>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", padding: 14, borderBottom: "1px solid var(--line)" }}>
