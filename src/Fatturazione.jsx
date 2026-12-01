@@ -367,6 +367,7 @@ function Prenotazioni({ modello }) {
     const f = d.filter((x) => x.tipo === "F" || x.tipo === "R");
     const nc = d.filter((x) => x.tipo === "NC");
     if (f.length) return { k: "fatta", docs: f, nc };
+    if (r.partenza < "2026-01-01") return { k: "vecchia", docs: [], nc };   // le fatture 2025 non sono scaricate da Kross
     return { k: r.partenza <= new Date().toISOString().slice(0, 10) ? "dafare" : "nondovuta", docs: [], nc };
   }, [docK]);
   const dopoPulizia = useCallback(async (id) => {
@@ -505,6 +506,7 @@ function Prenotazioni({ modello }) {
                       <td style={{ whiteSpace: "nowrap" }}>{(() => { const k = statoKross(r); return k.k === "fatta"
                         ? <><span className="pill ok">✓ fatturata</span><div className="muted" style={{ fontSize: 11.5, marginTop: 3 }}>n. {k.docs.map((x) => x.numero).join(", ")}{k.nc.length ? ` · nota credito n. ${k.nc.map((x) => x.numero).join(", ")}` : ""}</div></>
                         : k.k === "dafare" ? <span className="pill" style={{ background: "#FDECEC", color: "#B91C1C" }}>senza fattura</span>
+                        : k.k === "vecchia" ? <span className="muted">2025 · non controllata</span>
                         : <span className="muted">non ancora dovuta</span>; })()}</td>
                       <td>{nav ? <span className="pill warn">{nav} {nav === 1 ? "avviso" : "avvisi"}</span> : manca ? <span className="pill warn">pulizia da inserire</span> : <span className="pill ok">Pronta</span>}</td>
                     </>; })()}
