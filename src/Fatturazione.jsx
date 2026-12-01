@@ -502,7 +502,7 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
     setInt(undefined);
     Promise.all([
       leggi("v_fat_intestatario_calcolato", `?id_reservation=eq.${r.id_reservation}&select=*`),
-      leggi("fat_bozze", `?id_reservation=eq.${r.id_reservation}&select=tipo,stato,totale,fic_numero`),
+      leggi("fat_bozze", `?id_reservation=eq.${r.id_reservation}&select=tipo,stato,totale,fic_numero,righe,imponibile,iva,intestatario,avvisi`),
     ]).then(([i, b]) => { setInt(i[0] || null); setBoz(b); });
   }, [r.id_reservation]);
   useEffect(() => { const k = (e) => e.key === "Escape" && chiudi(); window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [chiudi]);
@@ -587,20 +587,65 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
             </>}
             <div className="hint">Rendiconto di {meseEsteso(r.mese_rendiconto)}.</div>
           </div>
-          <div className="sec">
-            <h2 style={{ marginBottom: 6 }}>Quanto resta a Valente</h2>
-            {sub ? <>
-              <div className="row"><span>Incasso senza IVA meno commissioni OTA</span><span>{euro(conto?.ricavo)}</span></div>
-            </> : <>
-              <div className="row"><span>Provvigione netta (senza IVA)</span><span>{euro(r.prov_netta)}</span></div>
-              {conto?.pulizieNoi > 0 && <div className="row"><span>Pulizie pagate dall'ospite (senza IVA)</span><span>{euro(conto.pulizieNoi)}</span></div>}
-            </>}
-            <div className="row"><span>Costo pulizia (IVA esclusa){conto?.aCaricoProprietario ? " · la paga il proprietario" : ""}</span><span>{conto?.aCaricoProprietario ? "—" : conto?.pulizia == null ? <span className="pill warn">da inserire</span> : `− ${euro(conto.pulizia)}`}</span></div>
-            {conto?.agente > 0 && <div className="row"><span>Agente · {a?.prop?.agente} ({String(conto.agPct).replace(".", ",")}%)</span><span>− {euro(conto.agente)}</span></div>}
-            {conto?.pm > 0 && <div className="row"><span>Property manager · {a?.prop?.gestore_interno} ({String(conto.pmPct).replace(".", ",")}%)</span><span>− {euro(conto.pm)}</span></div>}
-            <div className="row tot"><span style={{ color: "var(--ink)" }}>Resta a Valente</span><span style={{ color: (conto?.resta || 0) < 0 ? "var(--err)" : undefined }}>{euro(conto?.resta)}</span></div>
-            <div className="hint">Prima dei costi fissi del mese (affitto, bollette, gestionale, fisso dei PM): quelli sono nei Margini.</div>
-          </div>
+          {(() => {
+            /* Ogni voce con la sua base di calcolo, senza IVA e con IVA, per confrontare sempre gli importi. */
+            const n = (x) => Number(x) || 0;
+            const pct = (x) => String(Math.round(n(x) * 100) / 100).replace(".", ",");
+            const ivaAll = a?.regola?.iva_alloggio != null ? n(a.regola.iva_alloggio) : null;
+            const T = ({ titolo, righe, tot, nota }) => (
+              <div className="sec">
+                <h2 style={{ marginBottom: 8 }}>{titolo}</h2>
+                <table style={{ fontSize: 12.5 }}>
+                  <thead><tr><th style={{ paddingLeft: 0 }}>Voce</th><th className="num">Senza IVA</th><th className="num">IVA</th><th className="num" style={{ paddingRight: 0 }}>Con IVA</th></tr></thead>
+                  <tbody>
+                    {righe.filter(Boolean).map(([t, base, netto, lordo, segno], k) => (
+                      <tr key={k} style={{ cursor: "default" }}>
+                        <td style={{ paddingLeft: 0, whiteSpace: "normal" }}><div>{t}</div>{base && <div className="muted" style={{ fontSize: 11.5 }}>{base}</div>}</td>
+                        <td className="num">{netto == null ? "—" : (segno ? "− " : "") + euro(netto)}</td>
+                        <td className="num muted">{netto == null || lordo == null ? "—" : euro(lordo - netto)}</td>
+                        <td className="num" style={{ paddingRight: 0 }}>{lordo == null ? "—" : (segno ? "− " : "") + euro(lordo)}</td>
+                      </tr>))}
+                    {tot && <tr style={{ cursor: "default" }}><td style={{ paddingLeft: 0, fontWeight: 650 }}>{tot[0]}</td><td className="num" style={{ fontWeight: 650, color: tot[3] ? (tot[1] < 0 ? "var(--err)" : "#15803D") : undefined }}>{euro(tot[1])}</td><td className="num muted">{tot[2] == null ? "—" : euro(tot[2] - tot[1])}</td><td className="num" style={{ paddingRight: 0, fontWeight: 650 }}>{tot[2] == null ? "—" : euro(tot[2])}</td></tr>}
+                  </tbody>
+                </table>
+                {nota && <div className="hint">{nota}</div>}
+              </div>
+            );
+            const provN = n(r.prov_netta), provL = provN + n(r.prov_iva);
+            const pulL = n(r.pulizie), pulN = pulL / (a?.regola?.pulizie_iva_inclusa === false ? 1 : 1.22);
+            const otaN = n(r.ota), otaL = otaN + n(r.ota_iva);
+            const baseTxt = r.base_calcolo === "ospite_meno_ota_pulizie" ? "pagato dall'ospite − OTA con IVA − pulizia con IVA" : r.base_calcolo === "alloggio_lordo" ? "alloggio lordo" : r.base_calcolo === "lordo_ospite" ? "totale pagato dall'ospite" : "alloggio − commissione OTA con IVA";
+            const costoPul = conto?.aCaricoProprietario ? null : conto?.pulizia;
+            return <>
+              {!sub && <T titolo="Fattura all'ospite · parte di Valente"
+                righe={[
+                  ["Commissione del portale", `quella trattenuta da ${can}`, otaN, otaL],
+                  ["Pulizie", "quelle pagate dall'ospite", pulN, pulL],
+                  ["Nostra provvigione", `${pct(r.comm_pct_netta)}% netto su ${euro(r.base_importo)} (${baseTxt})`, provN, provL],
+                ]}
+                tot={["Totale fattura Valente", otaN + pulN + provN, otaL + pulL + provL]}
+                nota={`Fuori dalla nostra fattura: quota del proprietario ${euro(r.quota_proprietario_lorda)}${n(r.tassa) ? ` e imposta di soggiorno ${euro(r.tassa)}` : ""}.`} />}
+              <T titolo="Quanto resta a Valente"
+                righe={sub ? [
+                  ["Incasso dall'ospite", `alloggio e pulizie, IVA ${pct(ivaAll ?? 10)}%`, n(r.totale_ospite) / (1 + (ivaAll ?? 10) / 100), n(r.totale_ospite)],
+                  ["Commissione del portale", `trattenuta da ${can}`, otaN, otaL, true],
+                  ["Costo pulizia", conto?.pulizia == null ? "da inserire" : "quanto paghiamo l'impresa", conto?.pulizia ?? null, conto?.pulizia == null ? null : conto.pulizia * 1.22, true],
+                  conto?.biancheriaNoi > 0 && ["Biancheria", "a carico di Valente", conto.biancheriaNoi, conto.biancheriaNoi * 1.22, true],
+                  conto?.vociValente > 0 && ["Quote fisse", "a carico di Valente", conto.vociValente, null, true],
+                  conto?.pm > 0 && [`Property manager · ${a?.prop?.gestore_interno}`, `${pct(conto.pmPct)}% del ricavo`, conto.pm, null, true],
+                ] : [
+                  ["Nostra provvigione", `${pct(r.comm_pct_netta)}% netto su ${euro(r.base_importo)}`, provN, provL],
+                  conto?.pulizieNoi > 0 && ["Pulizie pagate dall'ospite", "restano a Valente", conto.pulizieNoi, pulL],
+                  ["Costo pulizia", conto?.aCaricoProprietario ? "la paga il proprietario" : costoPul == null ? "da inserire" : "quanto paghiamo l'impresa", costoPul ?? null, costoPul == null ? null : costoPul * 1.22, true],
+                  conto?.biancheriaNoi > 0 && ["Biancheria", "a carico di Valente", conto.biancheriaNoi, conto.biancheriaNoi * 1.22, true],
+                  conto?.vociValente > 0 && ["Quote fisse", "a carico di Valente", conto.vociValente, null, true],
+                  conto?.agente > 0 && [`Agente · ${a?.prop?.agente}`, `${pct(conto.agPct)}% della provvigione netta (${euro(provN)})`, conto.agente, null, true],
+                  conto?.pm > 0 && [`Property manager · ${a?.prop?.gestore_interno}`, `${pct(conto.pmPct)}% di provvigione più pulizie`, conto.pm, null, true],
+                ]}
+                tot={["Resta a Valente", n(conto?.resta), null, true]}
+                nota="Il margine si conta senza IVA. Prima dei costi fissi del mese (affitto, bollette, gestionale, fisso dei PM): quelli sono nei Margini." />
+            </>;
+          })()}
           <div className="sec" style={{ display: "none" }}>
             <h2 style={{ marginBottom: 6 }}>Calcolo</h2>
             {[["Alloggio", r.alloggio], ["Pulizie", r.pulizie], ["Tassa di soggiorno", r.tassa], ["Totale pagato dall'ospite", r.totale_ospite]].map(([k, v]) => <div className="row" key={k}><span>{k}</span><span>{euro(v)}</span></div>)}
@@ -618,7 +663,12 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
           </div>
           <div className="sec">
             <h2 style={{ marginBottom: 8 }}>Bozze</h2>
-            {boz.length ? boz.map((b, i) => <div className="row" key={i}><span>{b.tipo.replace(/_/g, " ")}</span><span><span className="pill">{b.stato}</span> {euro(b.totale)}</span></div>)
+            {boz.length ? boz.map((b, i) => <div key={i} style={{ marginBottom: 8 }}>
+                <div className="row"><span style={{ color: "var(--ink)", fontWeight: 600 }}>{b.tipo === "ospite_gestione" || b.tipo === "ospite_sublocazione" ? "Fattura all'ospite" : b.tipo.replace(/_/g, " ")}{b.intestatario?.denominazione ? ` · ${b.intestatario.denominazione}` : ""}</span><span><span className="pill">{b.stato}</span></span></div>
+                {(b.righe || []).map((x, k) => <div className="row" key={k}><span>{x.descrizione} <span className="muted">· {euro(x.imponibile)} + IVA {x.iva_pct}%</span></span><span>{euro((Number(x.imponibile) || 0) + (Number(x.iva) || 0))}</span></div>)}
+                <div className="row tot"><span style={{ color: "var(--ink)" }}>Totale <span className="muted">· imponibile {euro(b.imponibile)} + IVA {euro(b.iva)}</span></span><span>{euro(b.totale)}</span></div>
+                {(b.avvisi || []).map((x, k) => <div key={k} className="hint" style={{ color: "var(--warn)" }}>⚠ {x}</div>)}
+              </div>)
               : <div className="muted">Nessuna bozza ancora.</div>}
           </div>
         </div>
