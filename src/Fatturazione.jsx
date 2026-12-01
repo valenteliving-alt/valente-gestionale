@@ -245,7 +245,7 @@ function contoPrenotazione(r, a, costoPulizia, ivaSub = 10, pctPmGenerale = 0) {
   const pulNoi = aCaricoProprietario ? 0 : (pul || 0);
   const biancheria = r.biancheria_netto != null ? Number(r.biancheria_netto) : 0;   // già calcolata: a soggiorno, a ospite o quota del mese
   const biancheriaNoi = !sub && reg.biancheria_a_carico === "proprietario" ? 0 : biancheria;  // rifatturata: per noi è a zero
-  return { sub, ricavo, pulizieNoi, agente, agPct, pm, pmPct, pulizia: pul, personale: !!reg.pulizie_dipendente, aCaricoProprietario, diretto, biancheria, biancheriaNoi, resta: ricavo - agente - pm - pulNoi - biancheriaNoi };
+  return { sub, ricavo, pulizieNoi, agente, agPct, pm, pmPct, pulizia: pul, personale: !!reg.pulizie_dipendente, aCaricoProprietario, diretto, biancheria, biancheriaNoi, vociValente: Number(r.voci_valente) || 0, resta: ricavo - agente - pm - pulNoi - biancheriaNoi - (Number(r.voci_valente) || 0) };
 }
 
 /* Dati comuni a Prenotazioni e Panoramica: anagrafica, costi pulizia, parametri. */
@@ -575,6 +575,8 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
             {sub && <div className="hint">La fattura all'ospite si fa per tutto quello che ha pagato ({euro((Number(r.alloggio) || 0) + (Number(r.pulizie) || 0))}, pulizie comprese). Il costo pulizia serve solo a noi per i margini.</div>}
             {!sub && r.base_meno_pulizie && <div className="row"><span>Pulizia tolta dalla base, con IVA <span className="muted">(a carico del proprietario)</span></span><span>{r.costo_pulizia_lordo != null ? `− ${euro(r.costo_pulizia_lordo)}` : <span className="pill warn">manca il costo</span>}</span></div>}
             {!sub && Number(r.biancheria_prop) > 0 && <div className="row"><span>Biancheria con IVA <span className="muted">(rifatturata al proprietario)</span></span><span>− {euro(r.biancheria_prop)}</span></div>}
+            {!sub && Number(r.voci_prop) > 0 && <div className="row"><span>Quote fisse con IVA <span className="muted">(a carico del proprietario)</span></span><span>− {euro(r.voci_prop)}</span></div>}
+            {conto?.vociValente > 0 && <div className="row"><span>Quote fisse a carico di Valente, IVA esclusa</span><span>{euro(conto.vociValente)}</span></div>}
             {conto?.biancheriaNoi > 0 && <div className="row"><span>Biancheria a carico di Valente, IVA esclusa</span><span>{euro(conto.biancheriaNoi)}</span></div>}
             {!sub && <div className="row"><span style={{ color: "var(--ink)" }}>Base di calcolo</span><span>{euro(r.base_importo)}</span></div>}
             {!sub && <>
@@ -814,7 +816,7 @@ const nomeOwn = (o) => (o ? [o.nome, o.cognome].filter(Boolean).join(" ") : "");
 const DEFAULT_REGOLA = {
   modello: "gestione", commissione: null, commissione_iva_inclusa: true, commissione_mandato: null, commissione_mandato_iva_inclusa: true, base_calcolo: "alloggio_meno_ota",
   addebita_ota_al_proprietario: true, addebita_pulizie_al_proprietario: true, sostituto_imposta: true, cedolare_pct: 21,
-  chi_fattura_ospite: "valente", iva_alloggio: null, pulizie_iva_inclusa: true, attiva_fatturazione: false, confermata: false, note: null, agente_pct: null, pm_pct: null, base_meno_pulizie: false, costo_pulizia: null, pulizie_dipendente: false, pulizie_proprietario_diretto: false, biancheria_costo: null, biancheria_a_carico: "valente", biancheria_regola: "soggiorno", biancheria_fornitore: null, pulizie_fornitore: null,
+  chi_fattura_ospite: "valente", iva_alloggio: null, pulizie_iva_inclusa: true, attiva_fatturazione: false, confermata: false, note: null, agente_pct: null, pm_pct: null, base_meno_pulizie: false, costo_pulizia: null, pulizie_dipendente: false, pulizie_proprietario_diretto: false, biancheria_costo: null, biancheria_a_carico: "valente", biancheria_regola: "soggiorno", biancheria_fornitore: null, pulizie_fornitore: null, fattura_quando: "partenza", fattura_righe: "separate", fattura_descrizione: null, iva_pulizie: null, iva_extra: null,
 };
 const statoRegola = (r) => (r.attiva_fatturazione ? ["ok", "Attiva"] : r.confermata ? ["acc", "Confermata"] : ["warn", "Da confermare"]);
 const triVal = (v) => (v === null || v === undefined ? "" : String(v));
@@ -907,6 +909,58 @@ function Appartamenti({ modello, apri }) {
 
 const CAMPI_OWN = [["nome", "Nome"], ["cognome", "Cognome"], ["codice_fiscale", "Codice fiscale / P.IVA"], ["email", "Email"], ["telefono", "Telefono"], ["pec", "PEC"], ["indirizzo", "Indirizzo"], ["citta", "Città"]];
 
+/* Quote fisse dell'appartamento: voci in più, con la loro regola di calcolo e chi le paga. */
+const CALCOLI_VOCE = [["soggiorno", "Fisso a prenotazione"], ["notte", "A notte"], ["ospite", "A ospite"], ["mese", "Fisso al mese"], ["pct_alloggio", "% dell'alloggio"]];
+function VociApp({ idRoom, sub }) {
+  const [voci, setVoci] = useState(null);
+  const [f, setF] = useState(null);
+  const [err, setErr] = useState("");
+  const carica = useCallback(() => leggi("fat_voci", `?id_room_type=eq.${idRoom}&select=*&order=id`).then(setVoci), [idRoom]);
+  useEffect(() => { setF(null); carica(); }, [carica]);
+  const vuota = { nome: "", importo: "", calcolo: "soggiorno", a_carico: sub ? "valente" : "proprietario", iva_pct: 22, dal: "", al: "", note: "" };
+  const salva = async () => {
+    const corpo = { id_room_type: idRoom, nome: f.nome.trim(), importo: Number(f.importo) || 0, calcolo: f.calcolo, a_carico: sub ? "valente" : f.a_carico, iva_pct: Number(f.iva_pct) || 0, dal: f.dal || null, al: f.al || null, note: f.note || null };
+    if (!corpo.nome || !corpo.importo) { setErr("Servono nome e importo."); return; }
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/fat_voci${f.id ? `?id=eq.${f.id}` : ""}`, { method: f.id ? "PATCH" : "POST", headers: intest({ "Content-Type": "application/json", Prefer: "return=minimal" }), body: JSON.stringify(corpo) });
+    if (r.ok) { setErr(""); setF(null); carica(); } else setErr("Salvataggio non riuscito.");
+  };
+  const elimina = async (v) => {
+    if (!window.confirm(`Eliminare la quota «${v.nome}»?`)) return;
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/fat_voci?id=eq.${v.id}`, { method: "DELETE", headers: intest() });
+    if (r.ok) carica(); else setErr("Eliminazione non riuscita.");
+  };
+  const desc = (v) => v.calcolo === "pct_alloggio" ? `${String(v.importo).replace(".", ",")}% dell'alloggio` : `${euro(v.importo)} + IVA ${v.iva_pct}% · ${(CALCOLI_VOCE.find(([k]) => k === v.calcolo) || [0, v.calcolo])[1].toLowerCase()}`;
+  return (
+    <div className="sec">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 10 }}>
+        <div><h2>Quote fisse</h2><div className="sub">Voci in più per questo appartamento (kit cortesia, quota di gestione, manutenzione…). Si salvano subito, senza «Salva modifiche».</div></div>
+        <button className="btn" onClick={() => setF({ ...vuota })}>+ Aggiungi quota</button>
+      </div>
+      {err && <div className="note warn" style={{ marginBottom: 10 }}><Ico n="warn" />{err}</div>}
+      {(voci || []).map((v) => (
+        <div key={v.id} className="row" style={{ alignItems: "center" }}>
+          <span><b style={{ fontWeight: 550 }}>{v.nome}</b> <span className="muted">· {desc(v)} · paga {v.a_carico === "valente" ? "Valente" : "il proprietario"}{v.note ? ` · ${v.note}` : ""}</span></span>
+          <span style={{ whiteSpace: "nowrap" }}><button className="btn" style={{ padding: "4px 10px" }} onClick={() => setF({ ...vuota, ...v, dal: v.dal || "", al: v.al || "", note: v.note || "" })}>Modifica</button>{" "}
+            <button className="btn" style={{ padding: "4px 10px", color: "var(--err)" }} onClick={() => elimina(v)}>Elimina</button></span>
+        </div>))}
+      {voci && !voci.length && !f && <div className="muted">Nessuna quota fissa.</div>}
+      {f && <div style={{ background: "#FAFAFB", border: "1px solid var(--line)", borderRadius: 10, padding: 14, marginTop: 10, display: "grid", gap: 12 }}>
+        <div className="grid2">
+          <Campo l="Nome della voce"><input value={f.nome} onChange={(e) => setF({ ...f, nome: e.target.value })} placeholder="es. Kit cortesia" /></Campo>
+          <Campo l="Come si calcola"><select value={f.calcolo} onChange={(e) => setF({ ...f, calcolo: e.target.value })}>{CALCOLI_VOCE.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Campo>
+          <Campo l={f.calcolo === "pct_alloggio" ? "Percentuale (%)" : "Importo (€ IVA esclusa)"}><input type="number" step="0.01" value={f.importo} onChange={(e) => setF({ ...f, importo: e.target.value })} /></Campo>
+          <Campo l="IVA (%)"><input type="number" step="0.01" value={f.iva_pct} onChange={(e) => setF({ ...f, iva_pct: e.target.value })} /></Campo>
+          {!sub && <Campo l="Chi la paga" h="Proprietario: si toglie dalla sua quota. Valente: è un nostro costo."><select value={f.a_carico} onChange={(e) => setF({ ...f, a_carico: e.target.value })}><option value="proprietario">Il proprietario</option><option value="valente">Valente</option></select></Campo>}
+          <Campo l="Valida dal"><input type="date" value={f.dal} onChange={(e) => setF({ ...f, dal: e.target.value })} /></Campo>
+          <Campo l="Valida fino al"><input type="date" value={f.al} onChange={(e) => setF({ ...f, al: e.target.value })} /></Campo>
+          <Campo l="Note"><input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></Campo>
+        </div>
+        <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}><button className="btn" onClick={() => setF(null)}>Annulla</button><button className="btn pri" onClick={salva}>Salva quota</button></div>
+      </div>}
+    </div>
+  );
+}
+
 function SceltaPersona({ v, onChange, team, ph }) {
   const nomi = team.map((t) => t.nome);
   const fuori = v && !nomi.some((n) => n.toLowerCase() === String(v).trim().toLowerCase());
@@ -978,7 +1032,7 @@ function SchedaRegola({ a, team, salvato, proprietaLibere = [] }) {
       commissione_mandato: num(b.commissione_mandato), commissione_mandato_iva_inclusa: b.commissione_mandato_iva_inclusa !== false,
       base_calcolo: b.base_calcolo, addebita_ota_al_proprietario: true,
       addebita_pulizie_al_proprietario: true, sostituto_imposta: b.sostituto_imposta,
-      cedolare_pct: num(b.cedolare_pct), chi_fattura_ospite: b.chi_fattura_ospite || null, iva_alloggio: num(b.iva_alloggio),
+      cedolare_pct: num(b.cedolare_pct), chi_fattura_ospite: b.chi_fattura_ospite || null, iva_alloggio: num(b.iva_alloggio), fattura_quando: b.fattura_quando || "partenza", fattura_righe: b.fattura_righe || "separate", fattura_descrizione: String(b.fattura_descrizione || "").trim() || null, iva_pulizie: num(b.iva_pulizie), iva_extra: num(b.iva_extra),
       pulizie_iva_inclusa: !!b.pulizie_iva_inclusa, confermata: !!b.confermata, attiva_fatturazione: !!b.confermata && !!b.attiva_fatturazione,
       note: b.note || null, agente_pct: num(b.agente_pct), pm_pct: num(b.pm_pct), base_meno_pulizie: !!b.base_meno_pulizie, costo_pulizia: b.pulizie_dipendente ? null : num(b.costo_pulizia), pulizie_dipendente: !!b.pulizie_dipendente, pulizie_proprietario_diretto: b.modello !== "sublocazione" && !!b.pulizie_proprietario_diretto, biancheria_costo: b.biancheria_regola === "mese" ? null : num(b.biancheria_costo), biancheria_regola: b.biancheria_regola || "soggiorno", biancheria_fornitore: String(b.biancheria_fornitore || "").trim() || null, pulizie_fornitore: String(b.pulizie_fornitore || "").trim() || null, biancheria_a_carico: b.modello === "sublocazione" ? "valente" : (b.biancheria_a_carico || "valente"), aggiornato_il: new Date().toISOString(),
     };
@@ -1181,9 +1235,26 @@ function SchedaRegola({ a, team, salvato, proprietaLibere = [] }) {
               <option value="">Da decidere</option><option value="valente">Valente Living</option><option value="proprietario">Il proprietario</option><option value="non_emessa">Nessuna fattura</option>
             </select>
           </Campo>
+          <Campo l="Quando si emette">
+            <select value={b.fattura_quando || "partenza"} onChange={(e) => set("fattura_quando", e.target.value)}>
+              <option value="partenza">Alla partenza</option><option value="arrivo">All'arrivo</option><option value="prenotazione">Alla prenotazione</option>
+            </select>
+          </Campo>
+          <Campo l="Righe della fattura" h="Separate: alloggio, pulizie ed extra su righe diverse. Unica: tutto in una riga.">
+            <select value={b.fattura_righe || "separate"} onChange={(e) => set("fattura_righe", e.target.value)}>
+              <option value="separate">Righe separate</option><option value="unica">Una riga sola</option>
+            </select>
+          </Campo>
+          <Campo l="Descrizione in fattura" h="Puoi usare {appartamento}, {arrivo}, {partenza}, {notti}, {ospite}. Vuoto = testo standard.">
+            <input value={b.fattura_descrizione ?? ""} onChange={(e) => set("fattura_descrizione", e.target.value)} placeholder="Soggiorno presso {appartamento} dal {arrivo} al {partenza}" />
+          </Campo>
+          <Campo l="IVA sulle pulizie (%)" h="Vuoto = uguale all'alloggio."><input type="number" step="0.01" value={b.iva_pulizie ?? ""} onChange={(e) => set("iva_pulizie", e.target.value)} /></Campo>
+          <Campo l="IVA sugli extra (%)" h="Vuoto = uguale all'alloggio."><input type="number" step="0.01" value={b.iva_extra ?? ""} onChange={(e) => set("iva_extra", e.target.value)} /></Campo>
           <Campo l="Note"><textarea rows={3} value={b.note || ""} onChange={(e) => set("note", e.target.value)} placeholder="Accordi particolari, eccezioni…" /></Campo>
         </div>
       </div>
+
+      <VociApp idRoom={a.id_room_type} sub={b.modello === "sublocazione"} />
 
       <div style={{ padding: "16px 22px", background: "#FAFAFB", borderTop: "1px solid var(--line)", display: "flex", alignItems: "center", gap: 20, flexWrap: "wrap" }}>
         <label style={{ display: "flex", gap: 8, alignItems: "center", cursor: "pointer" }}>
