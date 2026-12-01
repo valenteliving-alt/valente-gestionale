@@ -1243,6 +1243,7 @@ function SchedaRegola({ a, team, salvato, proprietaLibere = [] }) {
         <h2 style={{ marginBottom: 4 }}>Pulizie</h2>
         <datalist id="fornitori-pulizie">{fornitori.map((f) => <option key={f} value={f} />)}</datalist>
         <div className="sub" style={{ marginBottom: 14 }}>Due cose diverse: quanto <b>paghiamo noi</b> l'impresa e quanto <b>paga l'ospite</b> come costo di pulizia sulla prenotazione.</div>
+        {b.modello === "sublocazione" && <div className="note info" style={{ marginBottom: 14 }}>Sublocazione: costo pulizie e biancheria servono solo alla rendicontazione interna (margini). Non entrano in fattura: all'ospite si fattura tutto quello che ha pagato.</div>}
         <div className="grid2">
           <Campo l="Chi fa le pulizie">
             <select value={b.pulizie_dipendente ? "dip" : "imp"} onChange={(e) => set("pulizie_dipendente", e.target.value === "dip")}>
