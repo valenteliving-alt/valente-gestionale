@@ -176,7 +176,7 @@ const INFO = {
   "Costo dell'impresa per ogni pulizia (€ + IVA)": "Quanto paghiamo l'impresa di pulizie a ogni check-out, scritto senza IVA. Vale per tutte le prenotazioni dell'appartamento; sulla singola prenotazione si può cambiare.",
   "Chi fa le pulizie": "Impresa: si paga a ogni pulizia e il costo va sulla prenotazione. Personale assunto: nessun costo a pulizia, pesa lo stipendio, diviso sugli appartamenti che pulisce.",
   "Chi paga l'impresa": "Il proprietario: il costo della pulizia con IVA si toglie dalla base di calcolo e dalla sua quota. Valente: il costo resta a noi e pesa sul nostro margine.",
-  "Pulizie pagate dall'ospite": "È l'importo «pulizie» che l'ospite paga sulla prenotazione (arriva da Kross). Può restare a Valente o andare al proprietario.",
+  "Pulizie pagate dall'ospite": "È l'importo «pulizie» che l'ospite paga sulla prenotazione (arriva da Kross). Resta sempre a Valente.",
   "Le pulizie pagate dall'ospite comprendono l'IVA?": "Serve solo per calcolare quanto resta a Valente al netto dell'IVA sulle pulizie pagate dall'ospite.",
   "Facciamo da sostituto d'imposta": "Sì: tratteniamo la cedolare secca dalla quota del proprietario e la versiamo noi. Va deciso con il commercialista.",
   "Cedolare secca (%)": "Aliquota trattenuta al proprietario quando facciamo da sostituto d'imposta. Di solito 21%.",
@@ -970,7 +970,7 @@ function SchedaRegola({ a, team, salvato, proprietaLibere = [] }) {
       id_room_type: a.id_room_type, modello: b.modello, commissione: num(b.commissione), commissione_iva_inclusa: !!b.commissione_iva_inclusa,
       commissione_mandato: num(b.commissione_mandato), commissione_mandato_iva_inclusa: b.commissione_mandato_iva_inclusa !== false,
       base_calcolo: b.base_calcolo, addebita_ota_al_proprietario: !!b.addebita_ota_al_proprietario,
-      addebita_pulizie_al_proprietario: !!b.addebita_pulizie_al_proprietario, sostituto_imposta: b.sostituto_imposta,
+      addebita_pulizie_al_proprietario: true, sostituto_imposta: b.sostituto_imposta,
       cedolare_pct: num(b.cedolare_pct), chi_fattura_ospite: b.chi_fattura_ospite || null, iva_alloggio: num(b.iva_alloggio),
       pulizie_iva_inclusa: !!b.pulizie_iva_inclusa, confermata: !!b.confermata, attiva_fatturazione: !!b.confermata && !!b.attiva_fatturazione,
       note: b.note || null, agente_pct: num(b.agente_pct), pm_pct: num(b.pm_pct), base_meno_pulizie: !!b.base_meno_pulizie, costo_pulizia: b.pulizie_dipendente ? null : num(b.costo_pulizia), pulizie_dipendente: !!b.pulizie_dipendente, aggiornato_il: new Date().toISOString(),
@@ -1124,11 +1124,6 @@ function SchedaRegola({ a, team, salvato, proprietaLibere = [] }) {
           {b.modello !== "sublocazione" && (
             <Campo l="Chi paga l'impresa" h="Se la paga il proprietario, il costo con IVA si toglie dalla base di calcolo.">
               <SiNo v={b.base_meno_pulizie} onChange={(x) => set("base_meno_pulizie", x)} si="Il proprietario (tolto dalla base)" no="Valente" />
-            </Campo>
-          )}
-          {b.modello !== "sublocazione" && (
-            <Campo l="Pulizie pagate dall'ospite" h="L'importo «pulizie» che arriva da Kross sulla prenotazione.">
-              <SiNo v={b.addebita_pulizie_al_proprietario} onChange={(x) => set("addebita_pulizie_al_proprietario", x)} si="Restano a Valente" no="Vanno al proprietario" />
             </Campo>
           )}
           <Campo l="Le pulizie pagate dall'ospite comprendono l'IVA?" h="Serve solo a calcolare quanto resta a Valente senza IVA.">
