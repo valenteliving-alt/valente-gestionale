@@ -79,7 +79,7 @@ export const handler = async (event) => {
       if (b.fic_id) return risp(200, { ok: false, errore: "Questa bozza è già su Fatture in Cloud." });
       const az = await aziendaNostra();
       if (!az) return risp(200, { ok: false, errore: "Azienda non trovata su Fatture in Cloud." });
-      const vt = await fic(`/c/${az.id}/info/vat_types`);
+      const vt = await fic(`/c/${az.id}/info/vat_types`).catch((e) => { throw new Error("Lettura aliquote IVA (permesso Impostazioni): " + e.message); });
       const iva = (pct) => (vt?.data || []).find((v) => Number(v.value) === Number(pct) && !v.is_disabled && !v.ei_type) || (vt?.data || []).find((v) => Number(v.value) === Number(pct));
       const oggi = new Date().toISOString().slice(0, 10);
       const righe = b.righe || [];
@@ -94,7 +94,7 @@ export const handler = async (event) => {
         items_list: righe.map((x) => ({ name: x.descrizione, qty: 1, net_price: Number(x.imponibile), vat: { id: iva(x.iva_pct).id } })),
         payments_list: [{ amount: Number(b.totale), due_date: oggi, status: "not_paid" }],
       } };
-      const c = await fic(`/c/${az.id}/issued_documents`, doc);
+      const c = await fic(`/c/${az.id}/issued_documents`, doc).catch((e) => { throw new Error("Creazione proforma (permesso Proforma): " + e.message); });
       const id = c?.data?.id;
       await fetch(`${SB_URL}/rest/v1/fat_bozze?id=eq.${b.id}`, { method: "PATCH", headers: { ...sb, Prefer: "return=minimal" },
         body: JSON.stringify({ fic_id: String(id), fic_numero: `proforma ${c?.data?.number ?? ""}`.trim(), stato: "su_fic", errore: null }) });
