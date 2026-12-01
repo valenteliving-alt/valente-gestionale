@@ -239,10 +239,13 @@ function contoPrenotazione(r, a, costoPulizia, ivaSub = 10, pctPmGenerale = 0) {
   const agente = (Number(r.prov_netta) || 0) * agPct / 100;
   const pmPct = reg.pm_pct != null ? Number(reg.pm_pct) : pctPmGenerale;
   const pm = Math.max(ricavo, 0) * pmPct / 100;
-  const pul = reg.pulizie_dipendente ? 0 : costoPulizia ?? (r.costo_pulizia != null ? Number(r.costo_pulizia) : reg.costo_pulizia != null ? Number(reg.costo_pulizia) : null);
-  const aCaricoProprietario = !sub && !!r.base_meno_pulizie;   // tolta dalla base: la paga il proprietario
+  const diretto = !sub && !!reg.pulizie_proprietario_diretto;  // il proprietario si paga le pulizie da solo
+  const pul = reg.pulizie_dipendente || diretto ? 0 : costoPulizia ?? (r.costo_pulizia != null ? Number(r.costo_pulizia) : reg.costo_pulizia != null ? Number(reg.costo_pulizia) : null);
+  const aCaricoProprietario = !sub && (!!r.base_meno_pulizie || diretto);   // la paga il proprietario
   const pulNoi = aCaricoProprietario ? 0 : (pul || 0);
-  return { sub, ricavo, pulizieNoi, agente, agPct, pm, pmPct, pulizia: pul, personale: !!reg.pulizie_dipendente, aCaricoProprietario, resta: ricavo - agente - pm - pulNoi };
+  const biancheria = reg.biancheria_costo != null && reg.biancheria_costo !== "" ? Number(reg.biancheria_costo) : 0;
+  const biancheriaNoi = !sub && reg.biancheria_a_carico === "proprietario" ? 0 : biancheria;  // rifatturata: per noi è a zero
+  return { sub, ricavo, pulizieNoi, agente, agPct, pm, pmPct, pulizia: pul, personale: !!reg.pulizie_dipendente, aCaricoProprietario, diretto, biancheria, biancheriaNoi, resta: ricavo - agente - pm - pulNoi - biancheriaNoi };
 }
 
 /* Dati comuni a Prenotazioni e Panoramica: anagrafica, costi pulizia, parametri. */
@@ -279,12 +282,12 @@ function scomponi(r, c) {
   let s;
   if (c.sub) {
     const ota = n(r.ota);
-    s = { ota, tasse: Math.max(tot - c.ricavo - ota, 0), pulizia: c.pulizia || 0, pm: c.pm, agente: 0, proprietario: 0 };
+    s = { ota, tasse: Math.max(tot - c.ricavo - ota, 0), pulizia: (c.pulizia || 0) + (c.biancheriaNoi || 0), pm: c.pm, agente: 0, proprietario: 0 };
   } else {
     const ivaPul = c.pulizieNoi > 0 ? n(r.pulizie) - c.pulizieNoi : 0;
     const netto = r.netto_proprietario != null ? n(r.netto_proprietario) : n(r.quota_proprietario_lorda) - n(r.cedolare);
     s = { ota: n(r.ota) + n(r.ota_iva), proprietario: netto, tasse: n(r.cedolare) + n(r.prov_iva) + ivaPul,
-      pulizia: c.aCaricoProprietario ? n(r.costo_pulizia_lordo) : (c.pulizia || 0), agente: c.agente, pm: c.pm };
+      pulizia: (c.diretto ? 0 : c.aCaricoProprietario ? n(r.costo_pulizia_lordo) : (c.pulizia || 0)) + (n(r.biancheria_prop) || c.biancheriaNoi || 0), agente: c.agente, pm: c.pm };
   }
   s.valente = c.resta;
   return { tot, s };
@@ -571,6 +574,8 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
             {statoPul === "err" && <div className="hint" style={{ color: "var(--err)" }}>Salvataggio non riuscito.</div>}
             {sub && <div className="hint">La fattura all'ospite si fa per tutto quello che ha pagato ({euro((Number(r.alloggio) || 0) + (Number(r.pulizie) || 0))}, pulizie comprese). Il costo pulizia serve solo a noi per i margini.</div>}
             {!sub && r.base_meno_pulizie && <div className="row"><span>Pulizia tolta dalla base, con IVA <span className="muted">(a carico del proprietario)</span></span><span>{r.costo_pulizia_lordo != null ? `− ${euro(r.costo_pulizia_lordo)}` : <span className="pill warn">manca il costo</span>}</span></div>}
+            {!sub && Number(r.biancheria_prop) > 0 && <div className="row"><span>Biancheria con IVA <span className="muted">(rifatturata al proprietario)</span></span><span>− {euro(r.biancheria_prop)}</span></div>}
+            {conto?.biancheriaNoi > 0 && <div className="row"><span>Biancheria a carico di Valente, IVA esclusa</span><span>{euro(conto.biancheriaNoi)}</span></div>}
             {!sub && <div className="row"><span style={{ color: "var(--ink)" }}>Base di calcolo</span><span>{euro(r.base_importo)}</span></div>}
             {!sub && <>
               <div className="row"><span>Percentuale Valente ({r.commissione != null ? `${String(r.commissione).replace(".", ",")}%` : "—"}{r.commissione_iva_inclusa ? " IVA incl." : ""} su {euro(r.base_importo)})</span><span>{euro((Number(r.prov_netta) || 0) + (Number(r.prov_iva) || 0))}</span></div>
@@ -809,7 +814,7 @@ const nomeOwn = (o) => (o ? [o.nome, o.cognome].filter(Boolean).join(" ") : "");
 const DEFAULT_REGOLA = {
   modello: "gestione", commissione: null, commissione_iva_inclusa: true, commissione_mandato: null, commissione_mandato_iva_inclusa: true, base_calcolo: "alloggio_meno_ota",
   addebita_ota_al_proprietario: true, addebita_pulizie_al_proprietario: true, sostituto_imposta: true, cedolare_pct: 21,
-  chi_fattura_ospite: "valente", iva_alloggio: null, pulizie_iva_inclusa: true, attiva_fatturazione: false, confermata: false, note: null, agente_pct: null, pm_pct: null, base_meno_pulizie: false, costo_pulizia: null, pulizie_dipendente: false,
+  chi_fattura_ospite: "valente", iva_alloggio: null, pulizie_iva_inclusa: true, attiva_fatturazione: false, confermata: false, note: null, agente_pct: null, pm_pct: null, base_meno_pulizie: false, costo_pulizia: null, pulizie_dipendente: false, pulizie_proprietario_diretto: false, biancheria_costo: null, biancheria_a_carico: "valente",
 };
 const statoRegola = (r) => (r.attiva_fatturazione ? ["ok", "Attiva"] : r.confermata ? ["acc", "Confermata"] : ["warn", "Da confermare"]);
 const triVal = (v) => (v === null || v === undefined ? "" : String(v));
@@ -973,7 +978,7 @@ function SchedaRegola({ a, team, salvato, proprietaLibere = [] }) {
       addebita_pulizie_al_proprietario: true, sostituto_imposta: b.sostituto_imposta,
       cedolare_pct: num(b.cedolare_pct), chi_fattura_ospite: b.chi_fattura_ospite || null, iva_alloggio: num(b.iva_alloggio),
       pulizie_iva_inclusa: !!b.pulizie_iva_inclusa, confermata: !!b.confermata, attiva_fatturazione: !!b.confermata && !!b.attiva_fatturazione,
-      note: b.note || null, agente_pct: num(b.agente_pct), pm_pct: num(b.pm_pct), base_meno_pulizie: !!b.base_meno_pulizie, costo_pulizia: b.pulizie_dipendente ? null : num(b.costo_pulizia), pulizie_dipendente: !!b.pulizie_dipendente, aggiornato_il: new Date().toISOString(),
+      note: b.note || null, agente_pct: num(b.agente_pct), pm_pct: num(b.pm_pct), base_meno_pulizie: !!b.base_meno_pulizie, costo_pulizia: b.pulizie_dipendente ? null : num(b.costo_pulizia), pulizie_dipendente: !!b.pulizie_dipendente, pulizie_proprietario_diretto: b.modello !== "sublocazione" && !!b.pulizie_proprietario_diretto, biancheria_costo: num(b.biancheria_costo), biancheria_a_carico: b.modello === "sublocazione" ? "valente" : (b.biancheria_a_carico || "valente"), aggiornato_il: new Date().toISOString(),
     };
     let ok = a.regola ? await aggiorna("fat_regole", `id_room_type=eq.${a.id_room_type}`, corpo) : await inserisciOAggiorna("fat_regole", corpo, "id_room_type");
     if (ok && a.prop && JSON.stringify(pers) !== JSON.stringify(persIniz)) ok = await aggiorna("proprieta", `id=eq.${a.prop.id}`, pers);
@@ -1121,10 +1126,20 @@ function SchedaRegola({ a, team, salvato, proprietaLibere = [] }) {
           </Campo>}
           {b.pulizie_dipendente && <div style={{ gridColumn: "span 2" }} className="note info">Nessun costo a pulizia: il costo è lo stipendio, inserito in «Costi e compensi» e diviso sugli appartamenti che pulisce.</div>}
           {b.modello !== "sublocazione" && (
-            <Campo l="Chi paga l'impresa" h="Se la paga il proprietario, il costo con IVA si toglie dalla base di calcolo.">
-              <SiNo v={b.base_meno_pulizie} onChange={(x) => set("base_meno_pulizie", x)} si="Il proprietario (tolto dalla base)" no="Valente" />
+            <Campo l="Chi paga le pulizie" h={b.pulizie_proprietario_diretto ? "Le pulizie non passano da noi: niente costo per Valente e le pulizie pagate dall'ospite vanno al proprietario. In fattura solo il nostro servizio." : b.base_meno_pulizie ? "Paghiamo noi l'impresa e la rifatturiamo al proprietario: il costo con IVA si toglie dalla sua quota." : "Paghiamo noi l'impresa; le pulizie pagate dall'ospite restano a Valente."}>
+              <select value={b.pulizie_proprietario_diretto ? "diretto" : b.base_meno_pulizie ? "rifattura" : "valente"} onChange={(e) => { const v = e.target.value; set("pulizie_proprietario_diretto", v === "diretto"); set("base_meno_pulizie", v === "rifattura"); }}>
+                <option value="valente">Valente</option><option value="rifattura">Valente, e la rifattura al proprietario</option><option value="diretto">Il proprietario, da solo (fuori dai nostri conti)</option>
+              </select>
             </Campo>
           )}
+          <Campo l="Biancheria / lavanderia" h={!b.biancheria_costo ? "Lascia vuoto il costo se la biancheria non c'è o non la gestiamo noi." : b.biancheria_a_carico === "proprietario" ? "La paghiamo noi e la rifatturiamo al proprietario: si toglie dalla sua quota." : "La paghiamo noi ed è un costo di Valente."}>
+            <select value={b.biancheria_a_carico || "valente"} onChange={(e) => set("biancheria_a_carico", e.target.value)}>
+              <option value="valente">La paga Valente</option>{b.modello !== "sublocazione" && <option value="proprietario">Valente, e la rifattura al proprietario</option>}
+            </select>
+          </Campo>
+          <Campo l="Costo biancheria per ogni cambio (€ + IVA)" h={b.biancheria_costo ? `${euro(Number(b.biancheria_costo))} + IVA = ${euro(Number(b.biancheria_costo) * 1.22)}` : "es. 15"}>
+            <input type="number" step="0.01" value={b.biancheria_costo ?? ""} onChange={(e) => set("biancheria_costo", e.target.value)} placeholder="vuoto = niente biancheria" />
+          </Campo>
           <Campo l="Le pulizie pagate dall'ospite comprendono l'IVA?" h="Serve solo a calcolare quanto resta a Valente senza IVA.">
             <SiNo v={b.pulizie_iva_inclusa} onChange={(x) => set("pulizie_iva_inclusa", x)} si="Sì, IVA compresa" no="No, IVA da aggiungere" />
           </Campo>
@@ -1420,14 +1435,14 @@ function Statistiche({ modello }) {
             const tot = k.ripartisci_su.reduce((t, id) => t + (nPer[`${id}|${m}`] || 0), 0) || 1;
             costoPul += (Number(k.importo_mensile) || 0) * qui / tot;
           });
-          costoPul += qui * KIT_BIANCHERIA;
+          costoPul += qui * (reg.biancheria_costo != null ? Number(reg.biancheria_costo) : KIT_BIANCHERIA);
           mie.filter((p) => p.mese_rendiconto === m).forEach((p) => { extraCon += netto(p); });
         });
       } else {
         mie.forEach((p) => {
-          if (!sub && p.base_meno_pulizie) return; // la paga il proprietario
+          if (!sub && (p.base_meno_pulizie || reg.pulizie_proprietario_diretto)) return; // la paga il proprietario
           const c = pulSingole[p.id_reservation] ?? (p.costo_pulizia != null ? Number(p.costo_pulizia) : reg.costo_pulizia != null ? Number(reg.costo_pulizia) : null);
-          if (c == null) senzaCosto++; else { costoPul += c; extraCon += netto(p); }
+          if (c == null) senzaCosto++; else { costoPul += c + (reg.biancheria_a_carico !== "proprietario" && reg.biancheria_costo ? Number(reg.biancheria_costo) : 0); extraCon += netto(p); }
         });
       }
       const n = mie.length, conCosto = n - senzaCosto;
