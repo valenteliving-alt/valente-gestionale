@@ -80,11 +80,14 @@ export const handler = async (event) => {
       const az = await aziendaNostra();
       if (!az) return risp(200, { ok: false, errore: "Azienda non trovata su Fatture in Cloud." });
       const vt = await fic(`/c/${az.id}/info/vat_types`).catch((e) => { throw new Error("Lettura aliquote IVA (permesso Impostazioni): " + e.message); });
-      const iva = (pct) => (vt?.data || []).find((v) => Number(v.value) === Number(pct) && !v.is_disabled && !v.ei_type) || (vt?.data || []).find((v) => Number(v.value) === Number(pct));
+      // Con natura (es. N1, imposta di soggiorno esclusa art. 15) si cerca l'aliquota 0% con quella natura.
+      const ivaNat = (nat) => (vt?.data || []).find((v) => Number(v.value) === 0 && String(v.ei_type || "").toUpperCase() === String(nat).toUpperCase());
+      const iva0 = (pct) => (vt?.data || []).find((v) => Number(v.value) === Number(pct) && !v.is_disabled && !v.ei_type) || (vt?.data || []).find((v) => Number(v.value) === Number(pct));
       const oggi = new Date().toISOString().slice(0, 10);
       const righe = b.righe || [];
-      const mancaIva = righe.find((x) => !iva(x.iva_pct));
-      if (mancaIva) return risp(200, { ok: false, errore: `Aliquota IVA ${mancaIva.iva_pct}% non trovata su Fatture in Cloud.` });
+      const iva = (pct, nat) => (nat ? ivaNat(nat) : iva0(pct));
+      const mancaIva = righe.find((x) => !iva(x.iva_pct, x.natura_codice));
+      if (mancaIva) return risp(200, { ok: false, errore: `Aliquota IVA ${mancaIva.iva_pct}%${mancaIva.natura_codice ? " natura " + mancaIva.natura_codice : ""} non trovata su Fatture in Cloud.`, aliquote: (vt?.data || []).filter((v) => Number(v.value) === 0).map((v) => `${v.id} ${v.ei_type} ${v.description}`) });
       const i = b.intestatario || {};
       const doc = { data: {
         type: "proforma", date: oggi, currency: { id: "EUR" }, language: { code: "it", name: "Italiano" },
@@ -92,7 +95,7 @@ export const handler = async (event) => {
         entity: { name: i.denominazione || "Ospite", email: i.email || "", tax_code: i.codice_fiscale || "", vat_number: i.partita_iva || "",
           address_street: i.indirizzo || "", address_city: i.citta || "", address_postal_code: i.cap || "",
           country_iso: i.nazione || undefined, type: "person" },
-        items_list: righe.map((x) => ({ name: x.descrizione, qty: 1, net_price: Number(x.imponibile), vat: { id: iva(x.iva_pct).id } })),
+        items_list: righe.map((x) => ({ name: x.descrizione, qty: 1, net_price: Number(x.imponibile), vat: { id: iva(x.iva_pct, x.natura_codice).id } })),
       } };
       // Il totale lo calcola Fatture in Cloud (arrotondamenti suoi), poi una sola scadenza con quell'importo.
       const tt = await fic(`/c/${az.id}/issued_documents/totals`, doc).catch((e) => { throw new Error("Calcolo totali: " + e.message); });
