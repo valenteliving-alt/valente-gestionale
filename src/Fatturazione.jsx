@@ -357,6 +357,18 @@ function Prenotazioni({ modello }) {
 
   const caricaRighe = useCallback(() => leggiTutto("v_fat_prenotazione", "?select=*&order=arrivo.desc").then((x) => { setRighe(x); return x; }), []);
   useEffect(() => { caricaRighe(); }, [caricaRighe]);
+  /* Le fatture già fatte su Kross, per prenotazione. */
+  const [docK, setDocK] = useState({});
+  useEffect(() => { leggiTutto("kross_documenti", "?select=id_reservation,tipo,numero,data,totale&id_reservation=not.is.null&tipo=in.(F,R,NC)").then((d) => {
+    const m = {}; d.forEach((x) => { (m[x.id_reservation] = m[x.id_reservation] || []).push(x); }); setDocK(m);
+  }).catch(() => {}); }, []);
+  const statoKross = useCallback((r) => {
+    const d = docK[r.id_reservation] || [];
+    const f = d.filter((x) => x.tipo === "F" || x.tipo === "R");
+    const nc = d.filter((x) => x.tipo === "NC");
+    if (f.length) return { k: "fatta", docs: f, nc };
+    return { k: r.partenza <= new Date().toISOString().slice(0, 10) ? "dafare" : "nondovuta", docs: [], nc };
+  }, [docK]);
   const dopoPulizia = useCallback(async (id) => {
     await caricaPulizie();
     const x = await caricaRighe();
@@ -396,6 +408,7 @@ function Prenotazioni({ modello }) {
       if (f.minimo && (Number(r.totale_ospite) || 0) < Number(f.minimo)) return false;
       if (filtro === "avvisi" && !(r.avvisi || []).length) return false;
       if (filtro === "pronte" && (r.avvisi || []).length) return false;
+      if (f.fatt && statoKross(r).k !== f.fatt) return false;
       if (!q) return true;
       return [r.ospite, r.cod_reservation, r.nome_kross, r.nome_proprieta, r.email, r.canale, String(r.id_reservation), nomeOwn(x?.own), x?.prop?.agente, x?.prop?.gestore_interno]
         .some((v) => String(v || "").toLowerCase().includes(q));
@@ -404,7 +417,7 @@ function Prenotazioni({ modello }) {
     const val = (r) => (campo === "arrivo" ? r.arrivo : campo === "importo" ? Number(r.totale_ospite) || 0 : campo === "notti" ? Number(r.notti) || 0 : String(r.ospite || "").toLowerCase());
     out.sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * (verso === "desc" ? -1 : 1); });
     return out;
-  }, [righe, cerca, mese, filtro, modello, ana, f]);
+  }, [righe, cerca, mese, filtro, modello, ana, f, statoKross]);
   useEffect(() => { setLimite(100); setAperta(null); }, [cerca, mese, filtro, modello, f]);
   useEffect(() => { setF(VUOTI); setMese(""); setFiltro("tutte"); setCerca(""); }, [modello]); // eslint-disable-line
 
@@ -432,6 +445,8 @@ function Prenotazioni({ modello }) {
           <Kpi t="Quota proprietari" v={euro(tot.prop)} />
         </>}
         <Kpi t="Resta a Valente" v={euro(tot.resta)} n="dopo pulizie, agente e PM; prima dei costi fissi" tono={tot.resta < 0 ? "warn" : "ok"} />
+        {(() => { const sf2 = filtrate.filter((r) => statoKross(r).k === "dafare"); return <Kpi t="Senza fattura su Kross" v={sf2.length} n={sf2.length ? `${euro(sf2.reduce((t, r) => t + (Number(r.totale_ospite) || 0), 0))} · soggiorni finiti` : "tutto fatturato"} tono={sf2.length ? "warn" : "ok"}
+          info="Soggiorni già finiti che su Kross non hanno ancora una fattura (o ricevuta). Premi «Senza fattura» sopra la tabella per vedere solo quelli." />; })()}
       </div>
       <div className="card" style={{ overflow: "hidden" }}>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", padding: 14, borderBottom: "1px solid var(--line)" }}>
@@ -441,6 +456,9 @@ function Prenotazioni({ modello }) {
             {mesi.map((m) => <option key={m} value={m}>{meseEsteso(m)}</option>)}
           </select>
           <button className="btn" onClick={() => setMostraFiltri((x) => !x)}>{mostraFiltri ? "Nascondi filtri" : "Filtri"}{nFiltri ? ` (${nFiltri})` : ""}</button>
+          <div className="seg">
+            {[["", "Tutte"], ["fatta", "Fatturate su Kross"], ["dafare", "Senza fattura"]].map(([k, t]) => <button key={k || "t"} className={f.fatt === k ? "on" : ""} onClick={() => sf("fatt", k)}>{t}</button>)}
+          </div>
           <div className="seg" style={{ marginLeft: "auto" }}>
             {[["tutte", "Tutte"], ["avvisi", "Con avvisi"], ["pronte", "Pronte"]].map(([k, t]) => <button key={k} className={filtro === k ? "on" : ""} onClick={() => setFiltro(k)}>{t}</button>)}
           </div>
@@ -449,6 +467,7 @@ function Prenotazioni({ modello }) {
           {[["app", "Appartamento", "Tutti"], ["own", "Proprietario", "Tutti"], ["pm", "Property manager", "Tutti"], ["agente", "Agente", "Tutti"], ["canale", "Canale", "Tutti"]].map(([k, l, t]) => (
             <Campo key={k} l={l}><select value={f[k]} onChange={(e) => sf(k, e.target.value)}><option value="">{t}</option>{scelte[k].map((v) => <option key={v} value={v}>{k === "canale" ? canale(v)[1] : v}</option>)}</select></Campo>
           ))}
+          <Campo l="Fattura su Kross"><select value={f.fatt} onChange={(e) => sf("fatt", e.target.value)}><option value="">Tutte</option><option value="fatta">Già fatturate</option><option value="dafare">Finite, senza fattura</option><option value="nondovuta">In corso / future</option></select></Campo>
           <Campo l="Soggiorno"><select value={f.quando} onChange={(e) => sf("quando", e.target.value)}><option value="">Tutti</option><option value="passate">Concluse</option><option value="incorso">In corso</option><option value="future">Future</option></select></Campo>
           <Campo l="Arrivo dal"><input type="date" value={f.dal} onChange={(e) => sf("dal", e.target.value)} /></Campo>
           <Campo l="Arrivo al"><input type="date" value={f.al} onChange={(e) => sf("al", e.target.value)} /></Campo>
@@ -466,7 +485,7 @@ function Prenotazioni({ modello }) {
           <table>
             <thead><tr>
               <th>Ospite</th><th>Appartamento</th><th>Soggiorno</th><th>Canale</th>
-              <th className="num">Pagato dall'ospite</th><th>Dove vanno i soldi</th><th className="num">Resta a Valente</th>{!sub && <th className="num">Al proprietario</th>}<th>Stato</th>
+              <th className="num">Pagato dall'ospite</th><th>Dove vanno i soldi</th><th className="num">Resta a Valente</th>{!sub && <th className="num">Al proprietario</th>}<th>Fattura su Kross</th><th>Stato</th>
             </tr></thead>
             <tbody>
               {filtrate.slice(0, limite).map((r) => {
@@ -483,6 +502,10 @@ function Prenotazioni({ modello }) {
                       <td><BarraSoldi r={r} c={c} /></td>
                       <td className="num" style={{ fontWeight: 600, color: c.resta < 0 ? "var(--err)" : "#15803D" }}>{euro(c.resta)}</td>
                       {!sub && <td className="num" style={{ color: "#475569" }}>{euro(r.netto_proprietario != null ? r.netto_proprietario : r.quota_proprietario_lorda)}</td>}
+                      <td style={{ whiteSpace: "nowrap" }}>{(() => { const k = statoKross(r); return k.k === "fatta"
+                        ? <><span className="pill ok">✓ fatturata</span><div className="muted" style={{ fontSize: 11.5, marginTop: 3 }}>n. {k.docs.map((x) => x.numero).join(", ")}{k.nc.length ? ` · nota credito n. ${k.nc.map((x) => x.numero).join(", ")}` : ""}</div></>
+                        : k.k === "dafare" ? <span className="pill" style={{ background: "#FDECEC", color: "#B91C1C" }}>senza fattura</span>
+                        : <span className="muted">non ancora dovuta</span>; })()}</td>
                       <td>{nav ? <span className="pill warn">{nav} {nav === 1 ? "avviso" : "avvisi"}</span> : manca ? <span className="pill warn">pulizia da inserire</span> : <span className="pill ok">Pronta</span>}</td>
                     </>; })()}
                   </tr>
