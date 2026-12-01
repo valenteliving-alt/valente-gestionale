@@ -70,7 +70,7 @@ const canale = (c) => CANALI[String(c || "").toUpperCase()] || ["#94A3B8", c || 
 /* ───────────────────────────── stile ───────────────────────────── */
 
 const CSS = `
-.tab-fatture td{vertical-align:top;padding-top:14px;padding-bottom:14px}
+.fx .tab-fatture td{vertical-align:top!important;padding-top:16px;padding-bottom:16px}
 .tab-fatture th{vertical-align:bottom}.tab-fatture .th-sub{font-size:10.5px;font-weight:400;color:var(--mute);text-transform:none;letter-spacing:0;margin-top:2px}
 .tab-fatture .cifra{font-size:15px;font-weight:600;line-height:20px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .tab-fatture .cifra-n{font-size:14px;line-height:20px;font-weight:600}
