@@ -502,9 +502,24 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
     setInt(undefined);
     Promise.all([
       leggi("v_fat_intestatario_calcolato", `?id_reservation=eq.${r.id_reservation}&select=*`),
-      leggi("fat_bozze", `?id_reservation=eq.${r.id_reservation}&select=tipo,stato,totale,fic_numero,righe,imponibile,iva,intestatario,avvisi`),
+      leggi("fat_bozze", `?id_reservation=eq.${r.id_reservation}&select=id,tipo,stato,totale,fic_numero,righe,imponibile,iva,intestatario,avvisi`),
     ]).then(([i, b]) => { setInt(i[0] || null); setBoz(b); });
   }, [r.id_reservation]);
+  const [lavBoz, setLavBoz] = useState(""); const [msgBoz, setMsgBoz] = useState("");
+  const ricaricaBozze = () => leggi("fat_bozze", `?id_reservation=eq.${r.id_reservation}&select=id,tipo,stato,totale,fic_numero,righe,imponibile,iva,intestatario,avvisi`).then(setBoz);
+  /* Sublocazione: la bozza la costruisce il database con le regole dell'appartamento (alloggio, pulizie, extra, imposta N1). */
+  const creaBozza = async () => {
+    setLavBoz("bozza"); setMsgBoz("");
+    const x = await fetch(`${SUPABASE_URL}/rest/v1/rpc/fat_crea_bozza_sublocazione`, { method: "POST", headers: intest({ "Content-Type": "application/json" }), body: JSON.stringify({ p_id: r.id_reservation }) });
+    setLavBoz(""); if (!x.ok) setMsgBoz("Bozza non creata: " + ((await x.json().catch(() => ({}))).message || x.status)); else ricaricaBozze();
+  };
+  /* Proforma di prova su Fatture in Cloud: non è fiscale, non va allo SdI. */
+  const creaProforma = async (b) => {
+    setLavBoz(b.id); setMsgBoz("");
+    const x = await fetch(`/.netlify/functions/fic`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${sessione()}` }, body: JSON.stringify({ azione: "proforma", id: b.id }) });
+    const j = await x.json().catch(() => ({})); setLavBoz("");
+    setMsgBoz(j.ok ? `Proforma n. ${j.numero} creata su Fatture in Cloud (${euro(j.totale)}).` : `Proforma non creata: ${j.errore || x.status}`); ricaricaBozze();
+  };
   useEffect(() => { const k = (e) => e.key === "Escape" && chiudi(); window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [chiudi]);
   const [col, can] = canale(r.canale);
 
@@ -662,12 +677,18 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
             <div className="hint">Rendiconto di {meseEsteso(r.mese_rendiconto)}.</div>
           </div>
           <div className="sec">
-            <h2 style={{ marginBottom: 8 }}>Bozze</h2>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 8 }}>
+              <h2>Bozze</h2>
+              {sub && !boz.some((b) => b.tipo === "ospite_sublocazione" && b.stato !== "bozza" && b.stato !== "errore") && <button className="btn" disabled={!!lavBoz} onClick={creaBozza}>{lavBoz === "bozza" ? "Preparo…" : boz.some((b) => b.tipo === "ospite_sublocazione") ? "Rifai la bozza" : "Prepara la fattura"}</button>}
+            </div>
+            {msgBoz && <div className="hint" style={{ marginBottom: 8, color: msgBoz.startsWith("Proforma n.") ? "var(--ok)" : "var(--err)" }}>{msgBoz}</div>}
             {boz.length ? boz.map((b, i) => <div key={i} style={{ marginBottom: 8 }}>
                 <div className="row"><span style={{ color: "var(--ink)", fontWeight: 600 }}>{b.tipo === "ospite_gestione" || b.tipo === "ospite_sublocazione" ? "Fattura all'ospite" : b.tipo.replace(/_/g, " ")}{b.intestatario?.denominazione ? ` · ${b.intestatario.denominazione}` : ""}</span><span><span className="pill">{b.stato}</span></span></div>
                 {(b.righe || []).map((x, k) => <div className="row" key={k}><span>{x.descrizione} <span className="muted">· {euro(x.imponibile)} + IVA {x.iva_pct}%</span></span><span>{euro((Number(x.imponibile) || 0) + (Number(x.iva) || 0))}</span></div>)}
                 <div className="row tot"><span style={{ color: "var(--ink)" }}>Totale <span className="muted">· imponibile {euro(b.imponibile)} + IVA {euro(b.iva)}</span></span><span>{euro(b.totale)}</span></div>
                 {(b.avvisi || []).map((x, k) => <div key={k} className="hint" style={{ color: "var(--warn)" }}>⚠ {x}</div>)}
+                {b.fic_numero ? <div className="hint">Su Fatture in Cloud: {b.fic_numero}</div>
+                  : b.stato === "bozza" && <button className="btn" style={{ marginTop: 6 }} disabled={!!lavBoz} onClick={() => creaProforma(b)}>{lavBoz === b.id ? "Creo…" : "Crea proforma su Fatture in Cloud"}</button>}
               </div>)
               : <div className="muted">Nessuna bozza ancora.</div>}
           </div>
