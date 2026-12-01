@@ -231,7 +231,7 @@ function contoPrenotazione(r, a, costoPulizia, ivaSub = 10, pctPmGenerale = 0) {
   const reg = a?.regola || {};
   const ivaAll = reg.iva_alloggio != null ? Number(reg.iva_alloggio) : ivaSub;
   const pulOspite = Number(r.pulizie) || 0;
-  const pulizieNoi = !sub && reg.addebita_pulizie_al_proprietario !== false ? pulOspite / (reg.pulizie_iva_inclusa === false ? 1 : 1.22) : 0;
+  const pulizieNoi = !sub && reg.addebita_pulizie_al_proprietario !== false && r.base_calcolo !== "ospite_meno_ota_pulizie" ? pulOspite / (reg.pulizie_iva_inclusa === false ? 1 : 1.22) : 0;
   const ricavo = sub
     ? (Number(r.totale_ospite) || 0) / (1 + ivaAll / 100) - (Number(r.ota) || 0)
     : (Number(r.prov_netta) || 0) + pulizieNoi;
@@ -599,7 +599,7 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
             {[["Alloggio", r.alloggio], ["Pulizie", r.pulizie], ["Tassa di soggiorno", r.tassa], ["Totale pagato dall'ospite", r.totale_ospite]].map(([k, v]) => <div className="row" key={k}><span>{k}</span><span>{euro(v)}</span></div>)}
             <div className="row"><span>Commissione OTA (+ IVA {euro(r.ota_iva)})</span><span>− {euro(r.ota)}</span></div>
             {!sub && <>
-            <div className="row"><span>Base provvigione · {String(r.base_calcolo || "").replace(/_/g, " ")}{r.base_meno_pulizie ? " meno pulizie" : ""}</span><span>{euro(r.base_importo)}</span></div>
+            <div className="row"><span>Base provvigione · {r.base_calcolo === "ospite_meno_ota_pulizie" ? "pagato dall'ospite meno OTA e pulizia" : String(r.base_calcolo || "").replace(/_/g, " ") + (r.base_meno_pulizie ? " meno pulizie" : "")}</span><span>{euro(r.base_importo)}</span></div>
             <div className="row"><span>Provvigione {r.comm_pct_netta != null ? `(${Number(r.comm_pct_netta).toFixed(2).replace(".", ",")}% netto IVA)` : ""}</span><span>{euro(r.prov_netta)}</span></div>
             <div className="row"><span>IVA sulla provvigione</span><span>{euro(r.prov_iva)}</span></div>
             <div className="row"><span>Quota proprietario lorda</span><span>{euro(r.quota_proprietario_lorda)}</span></div>
@@ -969,7 +969,7 @@ function SchedaRegola({ a, team, salvato, proprietaLibere = [] }) {
     const corpo = {
       id_room_type: a.id_room_type, modello: b.modello, commissione: num(b.commissione), commissione_iva_inclusa: !!b.commissione_iva_inclusa,
       commissione_mandato: num(b.commissione_mandato), commissione_mandato_iva_inclusa: b.commissione_mandato_iva_inclusa !== false,
-      base_calcolo: b.base_calcolo, addebita_ota_al_proprietario: !!b.addebita_ota_al_proprietario,
+      base_calcolo: b.base_calcolo, addebita_ota_al_proprietario: true,
       addebita_pulizie_al_proprietario: true, sostituto_imposta: b.sostituto_imposta,
       cedolare_pct: num(b.cedolare_pct), chi_fattura_ospite: b.chi_fattura_ospite || null, iva_alloggio: num(b.iva_alloggio),
       pulizie_iva_inclusa: !!b.pulizie_iva_inclusa, confermata: !!b.confermata, attiva_fatturazione: !!b.confermata && !!b.attiva_fatturazione,
@@ -1098,12 +1098,11 @@ function SchedaRegola({ a, team, salvato, proprietaLibere = [] }) {
               </div>
             );
           })()}
-          <Campo l="Base di calcolo" h="Su cosa si applica la commissione.">
+          <Campo l="Base di calcolo" h={b.base_calcolo === "ospite_meno_ota_pulizie" ? "Al proprietario va: pagato dall'ospite − commissione OTA con IVA − costo pulizia con IVA − nostra provvigione con IVA. Serve il costo pulizia." : "Su cosa si applica la commissione."}>
             <select value={b.base_calcolo} onChange={(e) => set("base_calcolo", e.target.value)}>
-              <option value="alloggio_meno_ota">Alloggio meno commissione OTA</option><option value="alloggio_lordo">Alloggio lordo</option><option value="lordo_ospite">Totale pagato dall'ospite</option>
+              <option value="alloggio_meno_ota">Alloggio meno commissione OTA</option><option value="alloggio_lordo">Alloggio lordo</option><option value="lordo_ospite">Totale pagato dall'ospite</option><option value="ospite_meno_ota_pulizie">Pagato dall'ospite − OTA (+IVA) − pulizia (+IVA)</option>
             </select>
           </Campo>
-          <Campo l="Commissione OTA a carico del proprietario"><SiNo v={b.addebita_ota_al_proprietario} onChange={(x) => set("addebita_ota_al_proprietario", x)} /></Campo>
           </>}
         </div>
       </div>
