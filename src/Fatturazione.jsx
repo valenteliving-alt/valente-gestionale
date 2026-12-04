@@ -3361,6 +3361,7 @@ function Proprietari() {
             <tbody>{perOwner.map((o) => {
               const inv = fatto("rendiconto_proprietario", mese, o.id);
               const stato = o.netto <= 0.009 ? <span className="muted">niente da pagare</span>
+                : o.pagato > o.netto + 1 ? <span className="pill warn">pagati {euro(o.pagato)}: {euro(o.pagato - o.netto)} in più dell'app</span>
                 : o.pagato + 0.01 >= o.netto ? <span className="pill ok">pagato {euro(o.pagato)} · {dataBreve(String(o.pagati[0]?.eseguito).slice(0, 10))}</span>
                 : o.pagato > 0 ? <span className="pill warn">pagati {euro(o.pagato)}, mancano {euro(o.netto - o.pagato)}</span>
                 : <span className="pill warn">da pagare</span>;
