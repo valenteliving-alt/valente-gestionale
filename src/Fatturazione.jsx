@@ -2846,6 +2846,85 @@ const mesiDelSoggiorno = (r) => {
   return out;
 };
 
+/* Rendiconto mensile: come si dividono i soldi del mese, sommando tutte le prenotazioni mostrate.
+   Ogni importo è già moltiplicato per la quota del mese (competenza). */
+function RipartoMese({ voci, sub }) {
+  const t = { tot: 0, ota: 0, prop: 0, imposta: 0, netto: 0, provv: 0, pulOsp: 0, pulDitta: 0, bianc: 0, altre: 0, pm: 0, agente: 0, resta: 0, ivaVal: 0, ricavo: 0, s: {} };
+  voci.forEach(({ r, c, f }) => {
+    const n = (x) => (Number(x) || 0) * f;
+    const { tot, s } = scomponi(r, c);
+    t.tot += tot * f; SOLDI.forEach(([k]) => { t.s[k] = (t.s[k] || 0) + (s[k] || 0) * f; });
+    t.pm += c.pm * f; t.agente += c.agente * f; t.resta += c.resta * f; t.ricavo += c.ricavo * f;
+    t.pulDitta += (c.aCaricoProprietario ? 0 : (c.pulizia || 0)) * f; t.bianc += (c.biancheriaNoi || 0) * f; t.altre += (c.vociValente || 0) * f;
+    if (c.sub) { t.ota += n(r.ota); t.ivaVal += Math.max(tot - c.ricavo - (Number(r.ota) || 0), 0) * f; }
+    else {
+      t.ota += n(r.ota) + n(r.ota_iva);
+      t.prop += n(r.quota_proprietario_lorda); t.imposta += n(r.cedolare);
+      t.netto += r.netto_proprietario != null ? n(r.netto_proprietario) : n(r.quota_proprietario_lorda) - n(r.cedolare);
+      t.provv += (c.ricavo - c.pulizieNoi) * f; t.pulOsp += c.pulizieNoi * f;
+      t.ivaVal += ((c.ricavo - c.pulizieNoi) * 0.22 + (c.pulizieNoi > 0 ? (Number(r.pulizie) || 0) - c.pulizieNoi : 0)) * f;
+    }
+  });
+  const pos = SOLDI.map(([k, l, col]) => [k, l, col, Math.max(t.s[k] || 0, 0)]).filter((x) => x[3] > 0.5);
+  const somma = pos.reduce((a, x) => a + x[3], 0) || 1;
+  const P = (v) => (t.tot > 0 ? `${pct((v / t.tot) * 100)}` : "");
+  const Riga = ({ l, v, segno, iva, forte, nota, colore }) => (
+    <div className="row" style={{ alignItems: "baseline", padding: "5px 0", borderTop: forte ? "1px solid var(--line)" : "none", fontWeight: forte ? 700 : 400 }}>
+      <span style={{ flex: 1 }}>{colore && <i style={{ display: "inline-block", width: 9, height: 9, borderRadius: 3, background: colore, marginRight: 7 }} />}{l}{iva && <> <Iva k={iva} /></>}{nota && <div className="muted" style={{ fontSize: 11.5, fontWeight: 400 }}>{nota}</div>}</span>
+      <span style={{ fontVariantNumeric: "tabular-nums", color: forte && v < 0 ? "var(--err)" : undefined }}>{segno}{euro(Math.abs(v))}</span>
+    </div>
+  );
+  const prov3 = [["Valente", t.provv - t.pm - t.agente, "#16A34A"], ["Property manager", t.pm, "#EAB308"], ["Agenti", t.agente, "#8B5CF6"]];
+  return (
+    <div className="card" style={{ padding: 16, display: "grid", gap: 16, breakInside: "avoid" }}>
+      <div>
+        <h3 style={{ fontSize: 15, margin: 0 }}>Come si dividono i soldi del mese</h3>
+        <div className="muted" style={{ fontSize: 12 }}>Pagato dagli ospiti {euro(t.tot)} · somma di tutte le prenotazioni qui sotto</div>
+      </div>
+      <div style={{ display: "flex", height: 18, borderRadius: 99, overflow: "hidden", background: "var(--line2)" }}>
+        {pos.map(([k, l, col, v]) => <div key={k} title={`${l}: ${euro(v)}`} style={{ width: `${(v / somma) * 100}%`, background: col }} />)}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(300px,1fr))", gap: 24 }}>
+        <div>
+          <div className="muted" style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: ".04em", marginBottom: 4 }}>Dove vanno i soldi degli ospiti</div>
+          {pos.map(([k, l, col, v]) => <Riga key={k} l={<>{l} <span className="muted">{P(v)}</span></>} v={v} colore={col} />)}
+          <Riga l="Pagato dagli ospiti" v={t.tot} forte />
+        </div>
+        <div>
+          <div className="muted" style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: ".04em", marginBottom: 4 }}>Il conto di Valente · tutto senza IVA</div>
+          {sub ? <>
+            <Riga l="Ricavo" iva="senza" v={t.ricavo} nota="incasso senza IVA meno commissione del portale" />
+            <Riga l="Ditta pulizie" v={t.pulDitta} segno="− " />
+            {t.bianc > 0.005 && <Riga l="Biancheria" v={t.bianc} segno="− " />}
+            <Riga l="Property manager" v={t.pm} segno="− " />
+          </> : <>
+            <div style={{ display: "flex", gap: 10, alignItems: "stretch", margin: "2px 0 6px" }}>
+              <div style={{ minWidth: 150 }}>
+                <div className="muted" style={{ fontSize: 12 }}>Provvigione <Iva k="senza" /></div>
+                <div style={{ fontSize: 20, fontWeight: 700 }}>{euro(t.provv)}</div>
+                <div className="muted" style={{ fontSize: 11.5 }}>{euro(t.provv * 1.22)} con IVA</div>
+              </div>
+              <div style={{ fontSize: 46, lineHeight: 1, color: "var(--line)", fontWeight: 200 }}>{"{"}</div>
+              <div style={{ flex: 1, display: "grid", alignContent: "center" }}>
+                {prov3.map(([l, v, col]) => <div key={l} className="row" style={{ padding: "2px 0" }}><span><i style={{ display: "inline-block", width: 9, height: 9, borderRadius: 3, background: col, marginRight: 7 }} />{l}</span><span><b>{euro(v)}</b> <span className="muted">{t.provv > 0 ? pct((v / t.provv) * 100) : ""}</span></span></div>)}
+              </div>
+            </div>
+            <Riga l="Provvigione Valente" v={t.provv} nota="% sulla base di calcolo (dalla fattura Kross quando c'è)" />
+            <Riga l="Pulizie pagate dagli ospiti" v={t.pulOsp} segno="+ " />
+            <Riga l="Ditta pulizie" v={t.pulDitta} segno="− " nota={t.pulOsp ? `margine pulizie ${euro(t.pulOsp - t.pulDitta)}` : null} />
+            {t.bianc > 0.005 && <Riga l="Biancheria" v={t.bianc} segno="− " />}
+            {t.altre > 0.005 && <Riga l="Altre voci a carico nostro" v={t.altre} segno="− " />}
+            <Riga l="Property manager" v={t.pm} segno="− " />
+            <Riga l="Agenti" v={t.agente} segno="− " />
+          </>}
+          <Riga l="Resta a Valente" iva="senza" v={t.resta} forte nota="prima dei costi fissi (affitto ufficio, stipendi, software…)" />
+          <div className="muted" style={{ fontSize: 11.5, marginTop: 6 }}>IVA incassata da versare allo Stato: {euro(t.ivaVal)}{!sub && <> · imposta trattenuta ai proprietari: {euro(t.imposta)}</>}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function RendicontoMensile({ modello }) {
   const sub = modello === "sublocazione";
   const [criterio, setCriterio] = useState("checkin");
@@ -2892,7 +2971,7 @@ function RendicontoMensile({ modello }) {
     const f = criterio === "competenza" && nTot > 0 ? nMese / nTot : 1;
     const quota = (v) => { if (f === 1) return v; const o = { ...v }; NUMERICHE.forEach((k) => { if (k !== "notti" && o[k] != null) o[k] = o[k] * f; }); o.notti = nMese; return o; };
     return {
-      gruppo: r.nome_proprieta || r.nome_kross, proprietario: nomeOwn(a?.own), r, c, parz: f !== 1 ? `${nMese} di ${nTot} notti nel mese` : "",
+      gruppo: r.nome_proprieta || r.nome_kross, proprietario: nomeOwn(a?.own), r, c, f, parz: f !== 1 ? `${nMese} di ${nTot} notti nel mese` : "",
       v: quota({
         arrivo: dataBreve(r.arrivo) + " – " + dataBreve(r.partenza), ospite: r.ospite || "—", canale: canale(r.canale)[1], notti: Number(r.notti) || 0,
         pernottamenti: Number(r.alloggio) || 0, pulizieOspite: Number(r.pulizie) || 0, totale: Number(r.totale_ospite) || 0, ota: otaTot,
@@ -2971,6 +3050,7 @@ function RendicontoMensile({ modello }) {
         {!sub && !own && <Kpi t="Provvigione Valente" iva="con" v={euro(somma(voci, "percValente"))} n={`Senza IVA ${euro(somma(voci, "percValente") / 1.22)} · dopo PM e agenti ${euro(somma(voci, "percValente") / 1.22 - somma(voci, "pm") - somma(voci, "agente"))} senza IVA`} info="È la «Percentuale Property Manager» di Kross: la % di Valente sulla base di calcolo (pernottamenti meno commissione OTA con IVA meno pulizie). Le pulizie non ci sono dentro. «Dopo PM e agenti» toglie la quota di Francesco e degli agenti." />}
         {!own && <Kpi t="Resta a Valente" iva="senza" v={euro(somma(voci, "resta"))} n="prima dei costi fissi" tono={somma(voci, "resta") < 0 ? "warn" : "ok"} />}
       </div>
+      {!own && voci.length > 0 && <RipartoMese voci={voci} sub={sub} />}
       {mancano > 0 && !own && <div className="note warn noprint"><Ico n="warn" />{mancano} prenotazioni non hanno il costo pulizia: il «Resta a Valente» è più alto del vero. Inseriscilo dalla scheda dell'appartamento o sulla singola prenotazione.</div>}
       {!voci.length ? <div className="card"><Vuoto t="Nessuna prenotazione in questo mese." /></div> : gruppi.map(([g, lista]) => (
         <div key={g} className="card" style={{ overflow: "hidden", breakInside: "avoid" }}>
