@@ -67,6 +67,25 @@ export const handler = async (event) => {
       }
       return risp(200, { ok: true, collegato: true, aziende, azienda: nostra, ultime });
     }
+    /* Fatture IN ENTRATA (fornitori) ricevute su Fatture in Cloud, anche quelle arrivate dallo SdI.
+       Sola lettura. Pagina per pagina, dalla più recente. */
+    if (body.azione === "ricevute") {
+      const az = await aziendaNostra();
+      if (!az) return risp(200, { ok: false, errore: "Azienda non trovata su Fatture in Cloud." });
+      const pagina = Math.max(1, parseInt(body.pagina || 1, 10));
+      const q = new URLSearchParams({ type: "expense", per_page: "100", page: String(pagina), sort: "-date", fieldset: "detailed" });
+      if (body.dal) q.set("q", `date >= '${String(body.dal).slice(0, 10)}'`);
+      const d = await fic(`/c/${az.id}/received_documents?${q}`);
+      const righe = (d?.data || []).map((x) => ({
+        fic_id: x.id, data: x.date, numero: x.invoice_number || null, fornitore: x.entity?.name || null,
+        piva: x.entity?.vat_number || null, cf: x.entity?.tax_code || null, descrizione: x.description || null,
+        imponibile: x.amount_net ?? null, iva: x.amount_vat ?? null, totale: x.amount_gross ?? null,
+        categoria: x.category || null, elettronica: !!x.e_invoice, pagata: Array.isArray(x.payments_list) ? x.payments_list.every((p) => p.status === "paid") : null,
+        scadenza: Array.isArray(x.payments_list) && x.payments_list[0] ? x.payments_list[0].due_date : null,
+        allegato: x.attachment_url || null,
+      }));
+      return risp(200, { ok: true, pagina, ultima: d?.last_page ?? pagina, totale: d?.total ?? righe.length, righe });
+    }
     /* Crea su Fatture in Cloud una PROFORMA (non fiscale, senza numero di fattura, cancellabile)
        a partire da una bozza dell'app. Legge la bozza con la sessione dell'utente: non si possono
        mandare righe arbitrarie. Niente fatture vere e niente invio allo SdI da qui. */
