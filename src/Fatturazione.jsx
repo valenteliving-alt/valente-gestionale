@@ -2888,6 +2888,7 @@ function RipartoMese({ voci, sub }) {
         <div>
           <div className="muted" style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: ".04em", marginBottom: 4 }}>Dove vanno i soldi degli ospiti</div>
           {pos.map(([k, l, col, v]) => <Riga key={k} l={<>{l} <span className="muted">{P(v)}</span></>} v={v} colore={col} />)}
+          {Math.abs(t.tot - somma) > 1 && <Riga l={<>Altro, non ripartito <span className="muted">{P(t.tot - somma)}</span></>} v={t.tot - somma} segno={t.tot - somma < 0 ? "− " : ""} colore="var(--line)" nota="differenze tra il pagato e il rendiconto Kross (tassa di soggiorno, sconti, arrotondamenti): da controllare" />}
           <Riga l="Pagato dagli ospiti" v={t.tot} forte />
         </div>
         <div>
