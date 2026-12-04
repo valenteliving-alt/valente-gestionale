@@ -2500,6 +2500,63 @@ function BiancheriaMese({ app }) {
 
 /* ───────────────────────────── Costi e compensi ───────────────────────────── */
 
+/* Riepilogo dei costi fissi dell'azienda (quelli non legati a un singolo appartamento), raggruppati. */
+const GRUPPI_FISSI = [
+  ["Struttura e consulenti", (c) => ["affitto", "altro", "bollette", "manutenzione"].includes(c.categoria)],
+  ["Software e abbonamenti", (c) => c.categoria === "gestionale"],
+  ["Personale", (c) => ["personale", "pulizie"].includes(c.categoria)],
+];
+const FORSE_MANCANO = [
+  ["Compenso amministratore", "personale", /compenso amm/i], ["Royalties 5% sul fatturato", "altro", /royalt/i],
+  ["Assicurazioni", "altro", /assicur/i], ["Commissioni banca Finom", "altro", /finom|banca/i],
+  ["Telefono (Iliad)", "bollette", /telefon|iliad/i], ["Auto / furgone", "altro", /auto|furgon|carbur/i],
+  ["Marketing e fotografo", "altro", /marketing|fotograf|pubblicit/i],
+];
+function CostiFissi({ costi, aggiungi }) {
+  const m = new Date().toISOString().slice(0, 7);
+  const gen = costi.filter((c) => c.id_room_type == null);
+  const attivi = gen.filter((c) => attivoNelMese(c, m));
+  const tolti = gen.filter((c) => !attivoNelMese(c, m));
+  const tot = attivi.reduce((t, c) => t + (Number(c.importo_mensile) || 0), 0);
+  const affitti = costi.filter((c) => c.id_room_type != null && c.categoria === "affitto" && attivoNelMese(c, m)).reduce((t, c) => t + (Number(c.importo_mensile) || 0), 0);
+  const mancano = FORSE_MANCANO.filter(([, , re]) => !gen.some((c) => re.test(c.voce)));
+  const usati = new Set();
+  return (
+    <div className="card" style={{ padding: 16, display: "grid", gap: 14 }}>
+      <div className="row" style={{ alignItems: "baseline", flexWrap: "wrap", gap: 8 }}>
+        <div><h2 style={{ margin: 0 }}>Costi fissi dell'azienda</h2><div className="sub">Quelli che paghi ogni mese comunque, a prescindere dalle prenotazioni · {meseEsteso(m)} · senza IVA</div></div>
+        <div style={{ textAlign: "right" }}><div style={{ fontSize: 24, fontWeight: 700 }}>{euro(tot)}</div><div className="muted" style={{ fontSize: 12 }}>al mese · {euro(tot * 12)} all'anno</div></div>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(300px,1fr))", gap: 20 }}>
+        {GRUPPI_FISSI.map(([nome, f]) => {
+          const lista = attivi.filter((c) => !usati.has(c.id) && f(c)).sort((a, b) => b.importo_mensile - a.importo_mensile);
+          lista.forEach((c) => usati.add(c.id));
+          const sub = lista.reduce((t, c) => t + (Number(c.importo_mensile) || 0), 0);
+          return (
+            <div key={nome}>
+              <div className="row" style={{ borderBottom: "1px solid var(--line)", paddingBottom: 4, marginBottom: 4 }}><b>{nome}</b><b>{euro(sub)}</b></div>
+              {lista.length ? lista.map((c) => (
+                <div key={c.id} className="row" style={{ padding: "4px 0", alignItems: "baseline" }}>
+                  <span style={{ flex: 1 }}>{c.voce}{c.note && <div className="muted" style={{ fontSize: 11 }}>{c.note.length > 90 ? c.note.slice(0, 90) + "…" : c.note}</div>}</span>
+                  <span style={{ fontVariantNumeric: "tabular-nums" }}>{euro(Number(c.importo_mensile) || 0)}</span>
+                </div>
+              )) : <div className="muted" style={{ fontSize: 12 }}>Nessuna voce.</div>}
+            </div>
+          );
+        })}
+      </div>
+      {affitti > 0 && <div className="muted" style={{ fontSize: 12 }}>A parte, non contati qui: affitti delle sublocazioni {euro(affitti)} al mese (si tolgono appartamento per appartamento).</div>}
+      {tolti.length > 0 && <div className="muted" style={{ fontSize: 12 }}>Non più attivi: {tolti.map((c) => c.voce).join(", ")}.</div>}
+      {mancano.length > 0 && (
+        <div className="note warn" style={{ display: "grid", gap: 8 }}>
+          <div><Ico n="warn" />Forse mancano queste voci. Se le paghi, clicca e metti l'importo al mese:</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{mancano.map(([v, cat]) => <button key={v} className="btn" onClick={() => aggiungi(v, cat)}>+ {v}</button>)}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Costi({ modello }) {
   const [dati, setDati] = useState(null);
   const [nuovo, setNuovo] = useState(null);
@@ -2551,6 +2608,7 @@ function Costi({ modello }) {
     <div style={{ display: "grid", gap: 16, maxWidth: 1180 }}>
       {msg && <div className="note warn"><Ico n="warn" />{msg}</div>}
 
+      <CostiFissi costi={dati.costi} aggiungi={(voce, categoria) => { setNuovo({ id_room_type: null, voce, categoria, importo_mensile: "", dal: "", al: "", note: "" }); setTimeout(() => document.getElementById("costi-generali")?.scrollIntoView({ behavior: "smooth" }), 50); }} />
       {modello === "sublocazione" && <Bollette app={appModello} bollette={dati.bollette} ricarica={carica} />}
       <BiancheriaMese app={appModello} />
 
@@ -2567,7 +2625,7 @@ function Costi({ modello }) {
         {perApp.length ? <div style={{ overflowX: "auto" }}><Tabella righe={perApp} conApp /></div> : <Vuoto t="Nessun costo inserito per questi appartamenti." />}
       </div>
 
-      <div className="card" style={{ overflow: "hidden" }}>
+      <div className="card" style={{ overflow: "hidden" }} id="costi-generali">
         <div className="sec" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <div><h2>Costi generali</h2><div className="sub">Gestionale, software, abbonamenti: divisi in parti uguali sui {dati.app.length} appartamenti di Kross. Oggi {euro(totGen)} al mese, {euro(totGen / (dati.app.length || 1))} ad appartamento.</div></div>
           <button className="btn" onClick={() => setNuovo({ id_room_type: null, voce: "", categoria: "gestionale", importo_mensile: "", dal: "", al: "", note: "" })}>+ Aggiungi costo generale</button>
