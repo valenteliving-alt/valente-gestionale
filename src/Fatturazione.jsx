@@ -2774,8 +2774,24 @@ const COLONNE_S = [
 ];
 const NUMERICHE = new Set(["notti", "pernottamenti", "pulizieOspite", "ota", "costoPul", "base", "percValente", "proprietario", "imposta", "netto", "agente", "pm", "resta", "totale", "ricavo"]);
 
+/* Notti di un soggiorno che cadono nel mese m (YYYY-MM): l'ultima notte è quella prima della partenza. */
+function nottiNelMese(r, m) {
+  if (!r.arrivo || !r.partenza || !m) return 0;
+  const [y, mm] = m.split("-").map(Number);
+  const ini = Date.UTC(y, mm - 1, 1), fin = Date.UTC(y, mm, 1);
+  const a = Date.parse(r.arrivo.slice(0, 10) + "T00:00:00Z"), p = Date.parse(r.partenza.slice(0, 10) + "T00:00:00Z");
+  return Math.max(0, Math.round((Math.min(p, fin) - Math.max(a, ini)) / 864e5));
+}
+const mesiDelSoggiorno = (r) => {
+  const out = new Set(); if (!r.arrivo || !r.partenza) return out;
+  const d = new Date(r.arrivo.slice(0, 10) + "T00:00:00Z"), p = new Date(r.partenza.slice(0, 10) + "T00:00:00Z");
+  while (d < p) { out.add(d.toISOString().slice(0, 7)); d.setUTCDate(d.getUTCDate() + 1); }
+  return out;
+};
+
 function RendicontoMensile({ modello }) {
   const sub = modello === "sublocazione";
+  const [criterio, setCriterio] = useState("checkin");   // "checkin" = tutto nel mese di arrivo; "competenza" = diviso per notti
   const [righe, setRighe] = useState(null);
   const [ana, setAna] = useState({});
   const [cfg, setCfg] = useState({ ivaSub: 10, comp: {} });
@@ -2797,8 +2813,13 @@ function RendicontoMensile({ modello }) {
     });
   }, []);
 
-  const mesi = useMemo(() => [...new Set((righe || []).map((r) => r.mese_rendiconto).filter(Boolean))].sort().reverse(), [righe]);
-  const delMese = useMemo(() => (righe || []).filter((r) => (r.tipo_gestione || "gestione") === modello && r.mese_rendiconto === mese), [righe, modello, mese]);
+  const mesi = useMemo(() => {
+    const m = new Set((righe || []).map((r) => r.mese_rendiconto).filter(Boolean));
+    if (criterio === "competenza") (righe || []).forEach((r) => mesiDelSoggiorno(r).forEach((x) => m.add(x)));
+    return [...m].sort().reverse();
+  }, [righe, criterio]);
+  const delMese = useMemo(() => (righe || []).filter((r) => (r.tipo_gestione || "gestione") === modello
+    && (criterio === "competenza" ? nottiNelMese(r, mese) > 0 : r.mese_rendiconto === mese)), [righe, modello, mese, criterio]);
   const appartamenti = useMemo(() => [...new Set(delMese.map((r) => r.nome_proprieta || r.nome_kross))].sort((a, b) => a.localeCompare(b, "it")), [delMese]);
 
   const proprietari = useMemo(() => [...new Set(delMese.map((r) => nomeOwn(ana[r.id_room_type]?.own)).filter(Boolean))].sort((a, b) => a.localeCompare(b, "it")), [delMese, ana]);
@@ -2807,18 +2828,22 @@ function RendicontoMensile({ modello }) {
     const pmGen = pctPmAllaData(cfg.comp[String(a?.prop?.gestore_interno || "").trim().toLowerCase()], r);
     const c = contoPrenotazione(r, a, undefined, cfg.ivaSub, pmGen);
     const otaTot = (Number(r.ota) || 0) + (Number(r.ota_iva) || 0);
+    /* Per competenza ogni importo si divide in proporzione alle notti che cadono nel mese. */
+    const nTot = Number(r.notti) || 0, nMese = criterio === "competenza" ? nottiNelMese(r, mese) : nTot;
+    const f = criterio === "competenza" && nTot > 0 ? nMese / nTot : 1;
+    const quota = (v) => { if (f === 1) return v; const o = { ...v }; NUMERICHE.forEach((k) => { if (k !== "notti" && o[k] != null) o[k] = o[k] * f; }); o.notti = nMese; return o; };
     return {
-      gruppo: r.nome_proprieta || r.nome_kross, proprietario: nomeOwn(a?.own), r, c,
-      v: {
+      gruppo: r.nome_proprieta || r.nome_kross, proprietario: nomeOwn(a?.own), r, c, parz: f !== 1 ? `${nMese} di ${nTot} notti nel mese` : "",
+      v: quota({
         arrivo: dataBreve(r.arrivo) + " – " + dataBreve(r.partenza), ospite: r.ospite || "—", canale: canale(r.canale)[1], notti: Number(r.notti) || 0,
         pernottamenti: Number(r.alloggio) || 0, pulizieOspite: Number(r.pulizie) || 0, totale: Number(r.totale_ospite) || 0, ota: otaTot,
         costoPul: sub ? (c.pulizia ?? null) : (r.base_meno_pulizie ? Number(r.costo_pulizia_lordo) || null : c.pulizia),
         base: Number(r.base_importo) || 0, percValente: (Number(r.prov_netta) || 0) + (Number(r.prov_iva) || 0),
         proprietario: r.quota_proprietario_lorda != null ? Number(r.quota_proprietario_lorda) : null, imposta: r.cedolare != null ? Number(r.cedolare) : null,
         netto: r.netto_proprietario != null ? Number(r.netto_proprietario) : null, agente: c.agente, pm: c.pm, ricavo: c.ricavo, resta: c.resta,
-      },
+      }),
     };
-  }), [delMese, app, own, ana, cfg, sub]);
+  }), [delMese, app, own, ana, cfg, sub, criterio, mese]);
 
   const gruppi = useMemo(() => {
     const m = new Map();
@@ -2837,13 +2862,13 @@ function RendicontoMensile({ modello }) {
     const XLSX = await import("xlsx");
     const dati = [];
     gruppi.forEach(([g, lista]) => {
-      lista.forEach((x) => dati.push({ Appartamento: g, Proprietario: x.proprietario, Codice: x.r.cod_reservation, ...Object.fromEntries(COL.map(([k, l]) => [l, x.v[k] == null ? "" : NUMERICHE.has(k) ? Math.round(x.v[k] * 100) / 100 : x.v[k]])) }));
+      lista.forEach((x) => dati.push({ Appartamento: g, Proprietario: x.proprietario, Codice: x.r.cod_reservation, ...(criterio === "competenza" ? { "Notti nel mese": x.v.notti, "Notti totali": Number(x.r.notti) || 0 } : {}), ...Object.fromEntries(COL.map(([k, l]) => [l, x.v[k] == null ? "" : NUMERICHE.has(k) ? Math.round(x.v[k] * 100) / 100 : x.v[k]])) }));
       dati.push({ Appartamento: `Totale ${g}`, ...Object.fromEntries(COL.filter(([k]) => NUMERICHE.has(k)).map(([k, l]) => [l, Math.round(somma(lista, k) * 100) / 100])) });
     });
     dati.push({ Appartamento: "TOTALE MESE", ...Object.fromEntries(COL.filter(([k]) => NUMERICHE.has(k)).map(([k, l]) => [l, Math.round(somma(voci, k) * 100) / 100])) });
     const ws = XLSX.utils.json_to_sheet(dati); const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Rendiconto");
-    XLSX.writeFile(wb, `Rendiconto ${sub ? "sublocazioni" : "gestioni"} ${mese}${app ? " - " + app : ""}.xlsx`);
+    XLSX.writeFile(wb, `Rendiconto ${sub ? "sublocazioni" : "gestioni"} ${mese}${criterio === "competenza" ? " competenza" : ""}${app ? " - " + app : ""}.xlsx`);
   };
 
   if (!righe) return <Vuoto t="Preparo il rendiconto…" />;
@@ -2863,6 +2888,10 @@ function RendicontoMensile({ modello }) {
           <option value="">Tutti gli appartamenti</option>
           {appartamenti.map((a) => <option key={a} value={a}>{a}</option>)}
         </select>
+        <div className="seg">
+          <button className={criterio === "checkin" ? "on" : ""} onClick={() => setCriterio("checkin")}>Per data di check-in</button>
+          <button className={criterio === "competenza" ? "on" : ""} onClick={() => setCriterio("competenza")}>Per competenza</button>
+        </div>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
           <button className="btn" onClick={() => window.print()}>{own ? "PDF per il proprietario" : "Stampa / PDF"}</button>
           <button className="btn pri" onClick={esportaExcel} disabled={!voci.length}>Scarica Excel</button>
@@ -2871,7 +2900,7 @@ function RendicontoMensile({ modello }) {
       <div>
         {own && <div style={{ marginBottom: 6 }}><b style={{ fontSize: 15 }}>Valente Living SRL</b><div className="muted">Via di Valdibrana 175, 51100 Pistoia · P.IVA 02123860476</div></div>}
         <h2 style={{ fontSize: 18 }}>{own ? `Rendiconto per ${own}` : `Rendiconto ${sub ? "sublocazioni" : "gestioni"}`} · {meseEsteso(mese)}{app ? ` · ${app}` : ""}</h2>
-        <div className="sub">{voci.length} prenotazioni con check-in nel mese · importi in euro</div>
+        <div className="sub">{criterio === "competenza" ? `${voci.length} prenotazioni con notti nel mese · importi divisi per notti (competenza)` : `${voci.length} prenotazioni con check-in nel mese`} · importi in euro</div>
       </div>
       <div className="kpis">
         <Kpi t="Pernottamenti" v={euro(somma(voci, "pernottamenti"))} />
@@ -2894,7 +2923,7 @@ function RendicontoMensile({ modello }) {
                 {lista.map((x) => (
                   <tr key={x.r.id_reservation} style={{ cursor: "default" }}>
                     {VIS.map(([k]) => <td key={k} className={NUMERICHE.has(k) ? "num" : ""} style={k === "resta" ? { fontWeight: 600, color: x.v.resta < 0 ? "var(--err)" : undefined } : undefined}>
-                      {k === "costoPul" && x.c.personale ? <span className="pill">personale</span> : k === "costoPul" && x.v.costoPul == null ? <span className="pill warn">manca</span> : fmt(k, x.v[k])}</td>)}
+                      {k === "costoPul" && x.c.personale ? <span className="pill">personale</span> : k === "costoPul" && x.v.costoPul == null ? <span className="pill warn">manca</span> : fmt(k, x.v[k])}{k === "arrivo" && x.parz && <div className="muted" style={{ fontSize: 11 }}>{x.parz}</div>}</td>)}
                   </tr>
                 ))}
               </tbody>
