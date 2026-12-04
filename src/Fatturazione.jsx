@@ -249,11 +249,14 @@ function contoPrenotazione(r, a, costoPulizia, ivaSub = 10, pctPmGenerale = 0) {
      (costo_pulizia_lordo, preso dal rendiconto Kross); se manca, quelle pagate dall'ospite. */
   const pulOspite = !sub && r.costo_pulizia_lordo != null ? Number(r.costo_pulizia_lordo) : (Number(r.pulizie) || 0);
   const pulizieNoi = !sub && !reg.pulizie_proprietario_diretto ? pulOspite / 1.22 : 0;
+  /* Prenotazioni già fatturate su Kross: la percentuale Valente vera è la prima voce
+     della fattura meno la commissione OTA del rendiconto (valente_reale_netto). */
+  const provv = !sub && r.valente_reale_netto != null ? Number(r.valente_reale_netto) : (Number(r.prov_netta) || 0);
   const ricavo = sub
     ? (Number(r.totale_ospite) || 0) / (1 + ivaAll / 100) - (Number(r.ota) || 0)
-    : (Number(r.prov_netta) || 0) + pulizieNoi;
+    : provv + pulizieNoi;
   const agPct = !sub && a?.prop?.agente ? (reg.agente_pct != null ? Number(reg.agente_pct) : 20) : 0;
-  const agente = (Number(r.prov_netta) || 0) * agPct / 100;
+  const agente = provv * agPct / 100;
   const pmPct = reg.pm_pct != null ? Number(reg.pm_pct) : pctPmGenerale;
   const pm = Math.max(ricavo, 0) * pmPct / 100;
   const diretto = !sub && !!reg.pulizie_proprietario_diretto;  // il proprietario si paga le pulizie da solo
@@ -426,7 +429,7 @@ function Prenotazioni({ modello }) {
 
   const tot = useMemo(() => filtrate.reduce((a, r) => ({
     ospite: a.ospite + (Number(r.totale_ospite) || 0),
-    prov: a.prov + (Number(r.prov_netta) || 0),
+    prov: a.prov + (Number(r.valente_reale_netto ?? r.prov_netta) || 0),
     prop: a.prop + (Number(r.quota_proprietario_lorda) || 0),
     ota: a.ota + (Number(r.ota) || 0),
     pul: a.pul + (Number(r.pulizie) || 0),
@@ -638,7 +641,7 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
             </div>
             {statoPul === "err" && <div className="hint" style={{ color: "var(--err)" }}>Salvataggio non riuscito.</div>}
             {sub && <div className="hint">La fattura all'ospite si fa per tutto quello che ha pagato ({euro((Number(r.alloggio) || 0) + (Number(r.pulizie) || 0))}, pulizie comprese). Il costo pulizia serve solo a noi per i margini.</div>}
-            {!sub && (r.base_meno_pulizie || r.costo_pulizia_lordo != null) && <div className="row"><span>Pulizie con IVA <span className="muted">(come nel rendiconto Kross: tolte al proprietario, vanno a Valente)</span></span><span>{r.costo_pulizia_lordo != null ? `− ${euro(r.costo_pulizia_lordo)}` : <span className="pill warn">manca il costo</span>}</span></div>}
+            {!sub && (r.base_meno_pulizie || r.costo_pulizia_lordo != null) && <div className="row"><span>Pulizie con IVA <span className="muted">({r.kross_fatt_pulizie != null ? "dalla fattura Kross" : "come nel rendiconto Kross: tolte al proprietario, vanno a Valente"})</span></span><span>{r.costo_pulizia_lordo != null ? `− ${euro(r.costo_pulizia_lordo)}` : <span className="pill warn">manca il costo</span>}</span></div>}
             {!sub && Number(r.biancheria_prop) > 0 && <div className="row"><span>Biancheria con IVA <span className="muted">(rifatturata al proprietario)</span></span><span>− {euro(r.biancheria_prop)}</span></div>}
             {!sub && Number(r.voci_prop) > 0 && <div className="row"><span>Quote fisse con IVA <span className="muted">(a carico del proprietario)</span></span><span>− {euro(r.voci_prop)}</span></div>}
             {conto?.vociValente > 0 && <div className="row"><span>Quote fisse a carico di Valente, IVA esclusa</span><span>{euro(conto.vociValente)}</span></div>}
@@ -647,6 +650,13 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
             {!sub && <>
               <div className="row"><span>Percentuale Valente ({r.commissione != null ? `${String(r.commissione).replace(".", ",")}%` : "—"}{r.commissione_iva_inclusa ? " IVA incl." : ""} su {euro(r.base_importo)})</span><span>{euro((Number(r.prov_netta) || 0) + (Number(r.prov_iva) || 0))}</span></div>
               <div className="row tot"><span style={{ color: "var(--ink)" }}>Totale proprietario</span><span>{euro(r.quota_proprietario_lorda)}</span></div>
+              {r.kross_fatt_prima_riga != null && <>
+                <div className="row" style={{ marginTop: 6 }}><span style={{ color: "var(--ink)" }}>Dalla fattura Kross n. {r.kross_fattura}</span><span></span></div>
+                <div className="row"><span>Prima voce della fattura</span><span>{euro(r.kross_fatt_prima_riga)}</span></div>
+                <div className="row"><span>Commissione OTA con IVA <span className="muted">(rendiconto)</span></span><span>− {euro((Number(r.ota) || 0) + (Number(r.ota_iva) || 0))}</span></div>
+                <div className="row tot"><span style={{ color: "var(--ink)" }}>Percentuale Valente reale</span><span>{euro(r.valente_reale_lordo)} <span className="muted">({euro(r.valente_reale_netto)} senza IVA)</span></span></div>
+                {r.kross_fatt_pulizie != null && <div className="row"><span>Pulizie fatturate</span><span>{euro(r.kross_fatt_pulizie)}</span></div>}
+              </>}
               <div className="row"><span>Imposta trattenuta {r.sostituto_imposta ? `(${r.cedolare_pct}%)` : r.sostituto_imposta === false ? "(non applicata)" : "(sostituto da decidere)"}</span><span>{euro(r.cedolare)}</span></div>
               <div className="row tot"><span style={{ color: "var(--ink)" }}>Netto proprietario</span><span>{euro(r.netto_proprietario)}</span></div>
             </>}
@@ -1860,7 +1870,7 @@ const pct = (v) => (v == null || !isFinite(v) ? "—" : `${v.toFixed(1).replace(
 
 async function caricaEconomia() {
   const [pren, { app, team }, costi, compensi, conf, bollette] = await Promise.all([
-    leggiTutto("v_fat_prenotazione", "?select=id_reservation,id_room_type,mese_rendiconto,totale_ospite,ota,pulizie,alloggio,notti,prov_netta,quota_proprietario_lorda,tipo_gestione,costo_pulizia,base_meno_pulizie,biancheria_netto"),
+    leggiTutto("v_fat_prenotazione", "?select=id_reservation,id_room_type,mese_rendiconto,totale_ospite,ota,pulizie,alloggio,notti,prov_netta,quota_proprietario_lorda,tipo_gestione,costo_pulizia,base_meno_pulizie,biancheria_netto,costo_pulizia_lordo,valente_reale_netto"),
     caricaAnagrafica(),
     leggi("fat_costi", "?select=*&order=categoria,voce"),
     leggi("fat_compensi", "?select=*&order=persona"),
@@ -2607,7 +2617,7 @@ function Persone({ ruolo }) {
   const carica = useCallback(async () => {
     const [{ app, team, soloCrm }, pren, compensi] = await Promise.all([
       caricaAnagrafica(),
-      leggiTutto("v_fat_prenotazione", `?select=id_room_type,mese_rendiconto,prov_netta&mese_rendiconto=like.${anno}-*`),
+      leggiTutto("v_fat_prenotazione", `?select=id_room_type,mese_rendiconto,prov_netta,valente_reale_netto&mese_rendiconto=like.${anno}-*`),
       leggi("fat_compensi", "?select=*"),
     ]);
     setDati({ app: app.filter((a) => !chiusoApp(a)), team, soloCrm, pren, compensi });
@@ -2624,7 +2634,7 @@ function Persone({ ruolo }) {
       const comp = dati.compensi.find((c) => c.persona.toLowerCase() === nome.toLowerCase());
       const maturato = mie.filter((a) => a.id_room_type != null).reduce((s, a) => {
         const pct = pm ? Number(a.regola?.pm_pct ?? comp?.pct_provvigione) || 0 : Number(a.regola?.agente_pct) || 0;
-        const prov = dati.pren.filter((p) => p.id_room_type === a.id_room_type).reduce((x, p) => x + (Number(p.prov_netta) || 0), 0);
+        const prov = dati.pren.filter((p) => p.id_room_type === a.id_room_type).reduce((x, p) => x + (Number(p.valente_reale_netto ?? p.prov_netta) || 0), 0);
         return s + prov * pct / 100;
       }, 0);
       return { nome, n: mie.length, maturato, comp, nelTeam: dati.team.some((t) => t.nome.toLowerCase() === nome.toLowerCase()) };
