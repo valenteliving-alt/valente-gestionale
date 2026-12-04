@@ -630,7 +630,7 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
             <div className="row"><span>Pulizie pagate dall'ospite</span><span>{euro(r.pulizie)}</span></div>
             <div className="row"><span>Commissioni OTA con IVA <span className="muted">(di cui IVA {euro(r.ota_iva)})</span></span><span>− {euro(otaTot)}</span></div>
             <div className="row" style={{ alignItems: "center" }}>
-              <span>Costo pulizia, IVA esclusa{costo !== "" && Number(costo) ? <span className="muted"> · con IVA {euro(Number(costo) * 1.22)}</span> : ""}{costoSalvato == null && conto?.pulizia != null ? <span className="muted"> · standard dell'appartamento</span> : ""}</span>
+              <span>Quanto paghiamo la ditta, IVA esclusa{costo !== "" && Number(costo) ? <span className="muted"> · con IVA {euro(Number(costo) * 1.22)}</span> : ""}{costoSalvato == null && conto?.pulizia != null ? <span className="muted"> · standard dell'appartamento</span> : ""}</span>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <input type="number" step="0.01" value={costo} onChange={(e) => { setCosto(e.target.value); setStatoPul(null); }} placeholder="es. 85" style={{ width: 100, padding: "5px 8px", textAlign: "right" }} />
                 <button className="btn" style={{ padding: "5px 10px" }} disabled={String(costo) === String(conto?.pulizia ?? "")} onClick={salvaPulizia}>{statoPul === "ok" ? "✓" : "Salva"}</button>
@@ -638,7 +638,7 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
             </div>
             {statoPul === "err" && <div className="hint" style={{ color: "var(--err)" }}>Salvataggio non riuscito.</div>}
             {sub && <div className="hint">La fattura all'ospite si fa per tutto quello che ha pagato ({euro((Number(r.alloggio) || 0) + (Number(r.pulizie) || 0))}, pulizie comprese). Il costo pulizia serve solo a noi per i margini.</div>}
-            {!sub && r.base_meno_pulizie && <div className="row"><span>Pulizia tolta dalla base, con IVA <span className="muted">(a carico del proprietario)</span></span><span>{r.costo_pulizia_lordo != null ? `− ${euro(r.costo_pulizia_lordo)}` : <span className="pill warn">manca il costo</span>}</span></div>}
+            {!sub && (r.base_meno_pulizie || r.costo_pulizia_lordo != null) && <div className="row"><span>Pulizie con IVA <span className="muted">(come nel rendiconto Kross: tolte al proprietario, vanno a Valente)</span></span><span>{r.costo_pulizia_lordo != null ? `− ${euro(r.costo_pulizia_lordo)}` : <span className="pill warn">manca il costo</span>}</span></div>}
             {!sub && Number(r.biancheria_prop) > 0 && <div className="row"><span>Biancheria con IVA <span className="muted">(rifatturata al proprietario)</span></span><span>− {euro(r.biancheria_prop)}</span></div>}
             {!sub && Number(r.voci_prop) > 0 && <div className="row"><span>Quote fisse con IVA <span className="muted">(a carico del proprietario)</span></span><span>− {euro(r.voci_prop)}</span></div>}
             {conto?.vociValente > 0 && <div className="row"><span>Quote fisse a carico di Valente, IVA esclusa</span><span>{euro(conto.vociValente)}</span></div>}
