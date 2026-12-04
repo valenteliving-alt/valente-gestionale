@@ -245,8 +245,10 @@ function contoPrenotazione(r, a, costoPulizia, ivaSub = 10, pctPmGenerale = 0) {
   const sub = r.tipo_gestione === "sublocazione";
   const reg = a?.regola || {};
   const ivaAll = reg.iva_alloggio != null ? Number(reg.iva_alloggio) : ivaSub;
-  const pulOspite = Number(r.pulizie) || 0;
-  const pulizieNoi = !sub && reg.addebita_pulizie_al_proprietario !== false && r.base_calcolo !== "ospite_meno_ota_pulizie" ? pulOspite / (reg.pulizie_iva_inclusa === false ? 1 : 1.22) : 0;
+  /* Gestioni: le pulizie che vanno a Valente sono quelle che Kross toglie dalla base del proprietario
+     (costo_pulizia_lordo, preso dal rendiconto Kross); se manca, quelle pagate dall'ospite. */
+  const pulOspite = !sub && r.costo_pulizia_lordo != null ? Number(r.costo_pulizia_lordo) : (Number(r.pulizie) || 0);
+  const pulizieNoi = !sub && !reg.pulizie_proprietario_diretto ? pulOspite / 1.22 : 0;
   const ricavo = sub
     ? (Number(r.totale_ospite) || 0) / (1 + ivaAll / 100) - (Number(r.ota) || 0)
     : (Number(r.prov_netta) || 0) + pulizieNoi;
@@ -256,7 +258,7 @@ function contoPrenotazione(r, a, costoPulizia, ivaSub = 10, pctPmGenerale = 0) {
   const pm = Math.max(ricavo, 0) * pmPct / 100;
   const diretto = !sub && !!reg.pulizie_proprietario_diretto;  // il proprietario si paga le pulizie da solo
   const pul = reg.pulizie_dipendente || diretto ? 0 : costoPulizia ?? (r.costo_pulizia != null ? Number(r.costo_pulizia) : reg.costo_pulizia != null ? Number(reg.costo_pulizia) : null);
-  const aCaricoProprietario = !sub && (!!r.base_meno_pulizie || diretto);   // la paga il proprietario
+  const aCaricoProprietario = !sub && diretto;   // il proprietario se la paga da solo, fuori dai nostri conti
   const pulNoi = aCaricoProprietario ? 0 : (pul || 0);
   const biancheria = r.biancheria_netto != null ? Number(r.biancheria_netto) : 0;   // già calcolata: a soggiorno, a ospite o quota del mese
   const biancheriaNoi = !sub && reg.biancheria_a_carico === "proprietario" ? 0 : biancheria;  // rifatturata: per noi è a zero
