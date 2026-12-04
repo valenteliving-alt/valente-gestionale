@@ -3214,6 +3214,94 @@ function GraficoMesi({ dati }) {
   );
 }
 
+/* ───────────── Andamento: come va l'azienda, mese per mese ─────────────
+   Tutto da calcolaMargini (stessi numeri della scheda Margini): ricavo di Valente,
+   costi (PM, agenti, pulizie, affitti, fissi, bollette) e margine, gestioni + sublocazioni. */
+const meseShift = (m, d) => { const [y, mm] = m.split("-").map(Number); const x = new Date(Date.UTC(y, mm - 1 + d, 1)); return x.toISOString().slice(0, 7); };
+function Andamento() {
+  const [eco, setEco] = useState(null);
+  const oggiM = new Date().toISOString().slice(0, 7);
+  const [mese, setMese] = useState(meseShift(oggiM, -1));
+  const [vista, setVista] = useState("mese");   // mese | anno
+  useEffect(() => { caricaEconomia().then(setEco); }, []);
+
+  const somma = useCallback((periodo) => {
+    const r = calcolaMargini(eco, periodo);
+    const t = { incasso: 0, ricavo: 0, costi: 0, margine: 0, n: 0, g: 0, s: 0 };
+    r.forEach((x) => { t.incasso += x.incasso; t.ricavo += x.ricavo; t.costi += x.costoPm + x.costoAg + x.costiTot; t.margine += x.margine; t.n += x.n; if (x.sub) t.s += x.margine; else t.g += x.margine; });
+    return { t, righe: r };
+  }, [eco]);
+
+  const dati = useMemo(() => {
+    if (!eco) return null;
+    const periodo = vista === "anno" ? mese.slice(0, 4) : mese;
+    const prec = vista === "anno" ? String(Number(mese.slice(0, 4)) - 1) : meseShift(mese, -1);
+    const annoPrima = vista === "anno" ? null : meseShift(mese, -12);
+    const ora = somma(periodo), p = somma(prec), a = annoPrima ? somma(annoPrima) : null;
+    const serie = Array.from({ length: 12 }, (_, i) => meseShift(oggiM, i - 9)).map((m) => ({ m, v: somma(m).t.margine, corrente: m === oggiM, futuro: m > oggiM }));
+    const app = ora.righe.filter((x) => x.n > 0 || x.costiTot > 0).sort((x, y) => y.margine - x.margine);
+    return { periodo, prec, annoPrima, ora: ora.t, p: p.t, a: a?.t, serie, app };
+  }, [eco, mese, vista, somma, oggiM]);
+
+  const mesi = useMemo(() => Array.from({ length: 24 }, (_, i) => meseShift(oggiM, 2 - i)), [oggiM]);
+  if (!dati) return <Vuoto t="Calcolo l'andamento…" />;
+  const delta = (x, y) => { if (y == null || !isFinite(y) || Math.abs(y) < 1) return null; const d = ((x - y) / Math.abs(y)) * 100; return `${d >= 0 ? "+" : ""}${d.toFixed(0)}%`; };
+  const Conf = ({ k, label }) => {
+    const v = dati.ora[k], vp = dati.p[k], va = dati.a?.[k];
+    const dp = delta(v, vp), da = va != null ? delta(v, va) : null;
+    return <Kpi t={label} v={euro(v)} tono={k === "margine" ? (v < 0 ? "warn" : "ok") : undefined}
+      n={[dp && `${dp} vs ${vista === "anno" ? dati.prec : meseEsteso(dati.prec).toLowerCase()}`, da && `${da} vs ${meseEsteso(dati.annoPrima).toLowerCase()}`].filter(Boolean).join(" · ") || "nessun confronto disponibile"} />;
+  };
+  const rossi = dati.app.filter((x) => x.margine < 0);
+  const Riga = ({ x }) => (
+    <tr style={{ cursor: "default" }}>
+      <td>{x.a.nome_kross}<div className="muted">{x.sub ? "sublocazione" : "gestione"} · {x.n} prenotazioni</div></td>
+      <td className="num">{euro(x.incasso)}</td><td className="num">{euro(x.ricavo)}</td>
+      <td className="num">−{euro(x.costoPm + x.costoAg + x.costiTot)}</td>
+      <td className="num" style={{ fontWeight: 600, color: x.margine < 0 ? "var(--err)" : "var(--ok, #15803D)" }}>{euro(x.margine)}</td>
+    </tr>
+  );
+  return (
+    <div style={{ display: "grid", gap: 16 }}>
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        <div className="seg">
+          <button className={vista === "mese" ? "on" : ""} onClick={() => setVista("mese")}>Mese</button>
+          <button className={vista === "anno" ? "on" : ""} onClick={() => setVista("anno")}>Anno</button>
+        </div>
+        {vista === "mese" ? <select value={mese} onChange={(e) => setMese(e.target.value)} style={{ width: 190 }}>{mesi.map((m) => <option key={m} value={m}>{meseEsteso(m)}</option>)}</select>
+          : <select value={mese.slice(0, 4)} onChange={(e) => setMese(e.target.value + mese.slice(4))} style={{ width: 120 }}>{[...new Set(mesi.map((m) => m.slice(0, 4)))].map((y) => <option key={y} value={y}>{y}</option>)}</select>}
+        <span className="muted">Prenotazioni contate nel mese di check-in. Margine dopo PM, agenti, pulizie, affitti, costi fissi e bollette.</span>
+      </div>
+      <div className="kpis">
+        <Conf k="incasso" label="Pagato dagli ospiti" />
+        <Conf k="ricavo" label="Ricavo Valente (senza IVA)" />
+        <Conf k="costi" label="Costi" />
+        <Conf k="margine" label="Margine" />
+      </div>
+      <div className="kpis">
+        <Kpi t="Margine gestioni" v={euro(dati.ora.g)} tono={dati.ora.g < 0 ? "warn" : "ok"} />
+        <Kpi t="Margine sublocazioni" v={euro(dati.ora.s)} tono={dati.ora.s < 0 ? "warn" : "ok"} />
+        <Kpi t="Prenotazioni" v={String(dati.ora.n)} n={delta(dati.ora.n, dati.p.n) ? `${delta(dati.ora.n, dati.p.n)} vs periodo prima` : ""} />
+        <Kpi t="Appartamenti in perdita" v={String(rossi.length)} tono={rossi.length ? "warn" : "ok"} n={rossi.length ? rossi.slice(0, 3).map((x) => x.a.nome_kross).join(", ") + (rossi.length > 3 ? "…" : "") : "nessuno"} />
+      </div>
+      <div className="card" style={{ padding: 18 }}>
+        <h2 style={{ marginBottom: 8 }}>Margine degli ultimi mesi</h2>
+        <GraficoMesi dati={dati.serie} />
+        <div className="hint">I mesi futuri contano solo le prenotazioni già fatte.</div>
+      </div>
+      <div className="card" style={{ overflow: "hidden" }}>
+        <div className="sec"><h2>Appartamenti · {vista === "anno" ? dati.periodo : meseEsteso(dati.periodo)}</h2><div className="sub">Dal più redditizio al meno redditizio. In rosso quelli in perdita.</div></div>
+        <div style={{ overflowX: "auto" }}>
+          <table>
+            <thead><tr><th>Appartamento</th><th className="num">Pagato dagli ospiti</th><th className="num">Ricavo Valente</th><th className="num">Costi</th><th className="num">Margine</th></tr></thead>
+            <tbody>{dati.app.map((x) => <Riga key={x.a.id_room_type} x={x} />)}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Panoramica({ modello, idsModello, vai }) {
   const { ana, pronto, conto, pul, caricaPulizie } = useBasi();
   const [aperta, setAperta] = useState(null);
@@ -3310,7 +3398,7 @@ const TEMI = {
   gestione: { acc: "#4F46E5", acc2: "#EEF2FF", nome: "Gestioni", desc: "Appartamenti dei proprietari · noi prendiamo la provvigione" },
   sublocazione: { acc: "#0F766E", acc2: "#E6F4F1", nome: "Sublocazioni", desc: "Appartamenti in affitto a noi · l'incasso è nostro" },
 };
-const TABS = [["panoramica", "Panoramica", "home"], ["prenotazioni", "Prenotazioni", "list"], ["fatture", "Fatture", "doc"], ["rendiconto", "Rendiconto mensile", "doc"], ["margini", "Margini", "chart"], ["statistiche", "Statistiche", "list"], ["cassa", "Cassa", "euro"], ["appartamenti", "Appartamenti", "home"]];
+const TABS = [["panoramica", "Panoramica", "home"], ["andamento", "Andamento", "chart"], ["prenotazioni", "Prenotazioni", "list"], ["fatture", "Fatture", "doc"], ["rendiconto", "Rendiconto mensile", "doc"], ["margini", "Margini", "chart"], ["statistiche", "Statistiche", "list"], ["cassa", "Cassa", "euro"], ["appartamenti", "Appartamenti", "home"]];
 const TABS_ALTRO = [["controlli", "Controlli", "check"], ["persone", "Persone", "user"], ["costi", "Costi", "euro"], ["impostazioni", "Impostazioni", "gear"]];
 
 export default function Fatturazione() {
@@ -3381,6 +3469,7 @@ export default function Fatturazione() {
       {tab === "fatture" && <Fatture key={modello} modello={modello} />}
       {tab === "controlli" && <Controlli key={modello} modello={modello} vai={vai} />}
       {tab === "appartamenti" && <Appartamenti modello={modello} apri={apri} />}
+      {tab === "andamento" && <Andamento />}
       {tab === "margini" && <Margini modello={modello} />}
       {tab === "statistiche" && <Statistiche modello={modello} />}
       {tab === "cassa" && <Cassa />}
