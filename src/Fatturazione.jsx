@@ -2512,6 +2512,21 @@ const FORSE_MANCANO = [
   ["Telefono (Iliad)", "bollette", /telefon|iliad/i], ["Auto / furgone", "altro", /auto|furgon|carbur/i],
   ["Marketing e fotografo", "altro", /marketing|fotograf|pubblicit/i],
 ];
+function CostiFissiTop() {
+  const [costi, setCosti] = useState(null);
+  const carica = useCallback(() => leggi("fat_costi", "?select=*&order=categoria,voce").then(setCosti), []);
+  useEffect(() => { carica(); }, [carica]);
+  const aggiungi = async (voce, categoria) => {
+    const v = window.prompt(`${voce}: quanto al mese, senza IVA? (per costi annuali dividi per 12)`);
+    const n = Number(String(v || "").replace(",", "."));
+    if (!v || !isFinite(n)) return;
+    await fetch(`${SUPABASE_URL}/rest/v1/fat_costi`, { method: "POST", headers: intest({ "Content-Type": "application/json", Prefer: "return=minimal" }),
+      body: JSON.stringify({ id_room_type: null, voce, categoria, importo_mensile: n, note: `Inserito dall'app il ${new Date().toLocaleDateString("it-IT")}`, aggiornato_il: new Date().toISOString() }) });
+    carica();
+  };
+  if (!costi) return null;
+  return <CostiFissi costi={costi} aggiungi={aggiungi} />;
+}
 function CostiFissi({ costi, aggiungi }) {
   const m = new Date().toISOString().slice(0, 7);
   const gen = costi.filter((c) => c.id_room_type == null);
@@ -2608,7 +2623,6 @@ function Costi({ modello }) {
     <div style={{ display: "grid", gap: 16, maxWidth: 1180 }}>
       {msg && <div className="note warn"><Ico n="warn" />{msg}</div>}
 
-      <CostiFissi costi={dati.costi} aggiungi={(voce, categoria) => { setNuovo({ id_room_type: null, voce, categoria, importo_mensile: "", dal: "", al: "", note: "" }); setTimeout(() => document.getElementById("costi-generali")?.scrollIntoView({ behavior: "smooth" }), 50); }} />
       {modello === "sublocazione" && <Bollette app={appModello} bollette={dati.bollette} ricarica={carica} />}
       <BiancheriaMese app={appModello} />
 
@@ -3969,7 +3983,7 @@ export default function Fatturazione() {
       {tab === "statistiche" && <Statistiche modello={modello} />}
       {tab === "cassa" && <Cassa />}
       {tab === "rendiconto" && <RendicontoMensile key={modello} modello={modello} />}
-      {tab === "costi" && <div style={{ display: "grid", gap: 16 }}><CostiPulizia /><Costi modello={modello} /></div>}
+      {tab === "costi" && <div style={{ display: "grid", gap: 16 }}><CostiFissiTop /><CostiPulizia /><Costi modello={modello} /></div>}
       {tab === "persone" && <PersoneTab />}
       {tab === "impostazioni" && <Impostazioni stato={stato} sincronizza={sincronizza} lavoro={lavoro} esitoSync={esitoSync} />}
     </div>
