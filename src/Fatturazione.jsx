@@ -258,7 +258,9 @@ function contoPrenotazione(r, a, costoPulizia, ivaSub = 10, pctPmGenerale = 0) {
   const agPct = !sub && a?.prop?.agente ? (reg.agente_pct != null ? Number(reg.agente_pct) : 20) : 0;
   const agente = provv * agPct / 100;
   const pmPct = reg.pm_pct != null ? Number(reg.pm_pct) : pctPmGenerale;
-  const pm = Math.max(ricavo, 0) * pmPct / 100;
+  /* Gestioni: il PM prende la sua % sulla nostra provvigione (netto IVA), non sulle pulizie.
+     Sublocazioni: % sul ricavo. */
+  const pm = Math.max(sub ? ricavo : provv, 0) * pmPct / 100;
   const diretto = !sub && !!reg.pulizie_proprietario_diretto;  // il proprietario si paga le pulizie da solo
   const pul = reg.pulizie_dipendente || diretto ? 0 : costoPulizia ?? (r.costo_pulizia != null ? Number(r.costo_pulizia) : reg.costo_pulizia != null ? Number(reg.costo_pulizia) : null);
   const aCaricoProprietario = !sub && diretto;   // il proprietario se la paga da solo, fuori dai nostri conti
@@ -715,7 +717,7 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
                   conto?.biancheriaNoi > 0 && ["Biancheria", "a carico di Valente", conto.biancheriaNoi, conto.biancheriaNoi * 1.22, true],
                   conto?.vociValente > 0 && ["Quote fisse", "a carico di Valente", conto.vociValente, null, true],
                   conto?.agente > 0 && [`Agente · ${a?.prop?.agente}`, `${pct(conto.agPct)}% della provvigione netta (${euro(provN)})`, conto.agente, null, true],
-                  conto?.pm > 0 && [`Property manager · ${a?.prop?.gestore_interno}`, `${pct(conto.pmPct)}% di provvigione più pulizie`, conto.pm, null, true],
+                  conto?.pm > 0 && [`Property manager · ${a?.prop?.gestore_interno}`, `${pct(conto.pmPct)}% della nostra provvigione`, conto.pm, null, true],
                 ]}
                 tot={["Resta a Valente", n(conto?.resta), null, true]}
                 nota="Il margine si conta senza IVA. Prima dei costi fissi del mese (affitto, bollette, gestionale, fisso dei PM): quelli sono nei Margini." />
