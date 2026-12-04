@@ -2917,6 +2917,7 @@ function RendicontoMensile({ modello }) {
         <Kpi t="Commissioni OTA + IVA" v={euro(somma(voci, "ota"))} />
         {!sub && <Kpi t="Netto ai proprietari" v={euro(somma(voci, "netto"))} n={`imposta trattenuta ${euro(somma(voci, "imposta"))}`} />}
         {sub && <Kpi t="Ricavo" v={euro(somma(voci, "ricavo"))} />}
+        {!sub && !own && <Kpi t="Provvigione Valente" v={euro(somma(voci, "percValente"))} n={`IVA inclusa · ${euro(somma(voci, "percValente") / 1.22)} senza IVA · dopo PM e agenti ${euro(somma(voci, "percValente") / 1.22 - somma(voci, "pm") - somma(voci, "agente"))}`} info="È la «Percentuale Property Manager» di Kross: la % di Valente sulla base di calcolo (pernottamenti meno commissione OTA con IVA meno pulizie). Le pulizie non ci sono dentro. «Dopo PM e agenti» toglie la quota di Francesco e degli agenti." />}
         {!own && <Kpi t="Resta a Valente" v={euro(somma(voci, "resta"))} n="prima dei costi fissi" tono={somma(voci, "resta") < 0 ? "warn" : "ok"} />}
       </div>
       {mancano > 0 && !own && <div className="note warn noprint"><Ico n="warn" />{mancano} prenotazioni non hanno il costo pulizia: il «Resta a Valente» è più alto del vero. Inseriscilo dalla scheda dell'appartamento o sulla singola prenotazione.</div>}
