@@ -86,6 +86,14 @@ export const handler = async (event) => {
       }));
       return risp(200, { ok: true, pagina, ultima: d?.last_page ?? pagina, totale: d?.total ?? righe.length, righe });
     }
+    /* Link fresco al PDF/XML di una fattura ricevuta (i link di Fatture in Cloud scadono). */
+    if (body.azione === "allegato") {
+      const az = await aziendaNostra();
+      const id = parseInt(body.fic_id, 10);
+      if (!az || !id) return risp(200, { ok: false, errore: "Documento non trovato." });
+      const d = await fic(`/c/${az.id}/received_documents/${id}?fieldset=detailed`);
+      return risp(200, { ok: true, url: d?.data?.attachment_url || null });
+    }
     /* Crea su Fatture in Cloud una PROFORMA (non fiscale, senza numero di fattura, cancellabile)
        a partire da una bozza dell'app. Legge la bozza con la sessione dell'utente: non si possono
        mandare righe arbitrarie. Niente fatture vere e niente invio allo SdI da qui. */

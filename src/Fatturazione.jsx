@@ -3224,6 +3224,89 @@ function GraficoMesi({ dati }) {
   );
 }
 
+/* ───────────── Fatture ricevute dai fornitori (da Fatture in Cloud, comprese quelle arrivate dallo SdI) ─────────────
+   All'apertura si riallinea da solo se l'ultimo aggiornamento ha più di 6 ore. Sola lettura su Fatture in Cloud. */
+async function chiamaFic(corpo) {
+  let tok = ""; try { tok = JSON.parse(localStorage.getItem("vl_sessione") || "{}").access_token || ""; } catch { /* */ }
+  const r = await fetch("/.netlify/functions/fic", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` }, body: JSON.stringify(corpo) });
+  return r.json().catch(() => ({ ok: false, errore: "Risposta non valida" }));
+}
+function FattureRicevute() {
+  const [righe, setRighe] = useState(null);
+  const [stato, setStato] = useState("");
+  const [cerca, setCerca] = useState("");
+  const [mese, setMese] = useState("");
+  const [soloDaPagare, setSoloDaPagare] = useState(false);
+  const carica = useCallback(async () => setRighe(await leggiTutto("fat_fatture_ricevute", "?select=*&order=data.desc")), []);
+  const sincronizza = useCallback(async () => {
+    setStato("Scarico da Fatture in Cloud…");
+    let pagina = 1, n = 0, ultima = 1;
+    do {
+      const j = await chiamaFic({ azione: "ricevute", pagina });
+      if (!j.ok) { setStato("Errore: " + (j.errore || "non riesco a leggere Fatture in Cloud")); return; }
+      ultima = j.ultima || 1;
+      const corpo = (j.righe || []).map(({ allegato, ...x }) => ({ ...x, sincronizzato_il: new Date().toISOString() }));
+      if (corpo.length) await inserisciOAggiorna("fat_fatture_ricevute", corpo, "fic_id");
+      n += corpo.length; pagina++;
+    } while (pagina <= ultima && pagina <= 30);
+    setStato(`Aggiornate ${n} fatture.`); carica();
+  }, [carica]);
+  useEffect(() => { (async () => {
+    const r = await leggiTutto("fat_fatture_ricevute", "?select=*&order=data.desc"); setRighe(r);
+    const ultimo = r.reduce((m, x) => (x.sincronizzato_il > m ? x.sincronizzato_il : m), "");
+    if (!ultimo || Date.now() - new Date(ultimo).getTime() > 6 * 3600e3) sincronizza();
+  })(); }, [sincronizza]);
+  const apri = async (id) => { const w = window.open("", "_blank"); const j = await chiamaFic({ azione: "allegato", fic_id: id }); if (j.ok && j.url) w.location = j.url; else { w.close(); setStato("PDF non disponibile per questa fattura."); } };
+  const filtrate = useMemo(() => (righe || []).filter((x) => (!mese || String(x.data || "").startsWith(mese)) && (!soloDaPagare || x.pagata === false)
+    && (!cerca || `${x.fornitore} ${x.numero} ${x.descrizione} ${x.piva}`.toLowerCase().includes(cerca.toLowerCase()))), [righe, mese, soloDaPagare, cerca]);
+  const mesi = useMemo(() => [...new Set((righe || []).map((x) => String(x.data || "").slice(0, 7)).filter(Boolean))].sort().reverse(), [righe]);
+  const tot = (k) => filtrate.reduce((t, x) => t + (Number(x[k]) || 0), 0);
+  const esporta = async () => {
+    const XLSX = await import("xlsx");
+    const ws = XLSX.utils.json_to_sheet(filtrate.map((x) => ({ Data: x.data, Numero: x.numero, Fornitore: x.fornitore, "P.IVA": x.piva, Descrizione: x.descrizione, Imponibile: Number(x.imponibile) || 0, IVA: Number(x.iva) || 0, Totale: Number(x.totale) || 0, Scadenza: x.scadenza, Pagata: x.pagata ? "sì" : "no", Elettronica: x.elettronica ? "sì" : "no" })));
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Fatture ricevute"); XLSX.writeFile(wb, `Fatture ricevute${mese ? " " + mese : ""}.xlsx`);
+  };
+  if (!righe) return <Vuoto t="Carico le fatture ricevute…" />;
+  const oggi = new Date().toISOString().slice(0, 10);
+  return (
+    <div style={{ display: "grid", gap: 16 }}>
+      <div className="kpis">
+        <Kpi t="Fatture" v={String(filtrate.length)} n={mese ? meseEsteso(mese) : "tutte"} />
+        <Kpi t="Imponibile" v={euro(tot("imponibile"))} n={`IVA ${euro(tot("iva"))}`} />
+        <Kpi t="Totale" v={euro(tot("totale"))} />
+        <Kpi t="Da pagare" v={euro(filtrate.filter((x) => x.pagata === false).reduce((t, x) => t + (Number(x.totale) || 0), 0))} tono="warn"
+          n={`${filtrate.filter((x) => x.pagata === false && x.scadenza && x.scadenza < oggi).length} scadute`} />
+      </div>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+        <Cerca v={cerca} set={setCerca} ph="Cerca fornitore, numero, descrizione…" w={300} />
+        <select value={mese} onChange={(e) => setMese(e.target.value)} style={{ width: 180 }}><option value="">Tutti i mesi</option>{mesi.map((m) => <option key={m} value={m}>{meseEsteso(m)}</option>)}</select>
+        <label style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={soloDaPagare} onChange={(e) => setSoloDaPagare(e.target.checked)} />solo da pagare</label>
+        <span className="muted">{stato}</span>
+        <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
+          <button className="btn" onClick={sincronizza}>Aggiorna da Fatture in Cloud</button>
+          <button className="btn pri" onClick={esporta} disabled={!filtrate.length}>Scarica Excel</button>
+        </div>
+      </div>
+      <div className="card" style={{ overflowX: "auto" }}>
+        <table>
+          <thead><tr><th>Data</th><th>Fornitore</th><th>Numero</th><th className="num">Imponibile</th><th className="num">IVA</th><th className="num">Totale</th><th>Scadenza</th><th>Stato</th><th></th></tr></thead>
+          <tbody>{filtrate.map((x) => (
+            <tr key={x.fic_id} style={{ cursor: "default" }}>
+              <td>{dataIt(x.data)}</td>
+              <td style={{ whiteSpace: "normal" }}>{x.fornitore || "—"}<div className="muted">{String(x.descrizione || "").slice(0, 90)}</div></td>
+              <td>{x.numero || "—"}</td>
+              <td className="num">{euro(x.imponibile)}</td><td className="num">{euro(x.iva)}</td><td className="num" style={{ fontWeight: 600 }}>{euro(x.totale)}</td>
+              <td>{x.scadenza ? dataIt(x.scadenza) : "—"}</td>
+              <td>{x.pagata ? <span className="pill ok">pagata</span> : x.scadenza && x.scadenza < oggi ? <span className="pill warn">scaduta</span> : <span className="pill">da pagare</span>}</td>
+              <td><button className="btn btn-xs" onClick={() => apri(x.fic_id)}>PDF</button></td>
+            </tr>))}</tbody>
+        </table>
+        {!filtrate.length && <Vuoto t="Nessuna fattura con questi filtri." />}
+      </div>
+    </div>
+  );
+}
+
 /* ───────────── Proprietari: rendiconti, bonifici, cedolare, imposta di soggiorno ─────────────
    Tutto per mese di rendiconto (check-in). I bonifici si riconoscono dai movimenti Finom
    (fin_movimenti tipo «proprietario», IBAN del proprietario + mese nella causale).
@@ -3603,7 +3686,7 @@ const TEMI = {
   sublocazione: { acc: "#0F766E", acc2: "#E6F4F1", nome: "Sublocazioni", desc: "Appartamenti in affitto a noi · l'incasso è nostro" },
 };
 const TABS = [["panoramica", "Panoramica", "home"], ["andamento", "Andamento", "chart"], ["proprietari", "Proprietari", "user"], ["prenotazioni", "Prenotazioni", "list"], ["fatture", "Fatture", "doc"], ["rendiconto", "Rendiconto mensile", "doc"], ["margini", "Margini", "chart"], ["statistiche", "Statistiche", "list"], ["cassa", "Cassa", "euro"], ["appartamenti", "Appartamenti", "home"]];
-const TABS_ALTRO = [["controlli", "Controlli", "check"], ["persone", "Persone", "user"], ["costi", "Costi", "euro"], ["impostazioni", "Impostazioni", "gear"]];
+const TABS_ALTRO = [["ricevute", "Fatture ricevute", "doc"], ["controlli", "Controlli", "check"], ["persone", "Persone", "user"], ["costi", "Costi", "euro"], ["impostazioni", "Impostazioni", "gear"]];
 
 export default function Fatturazione() {
   const [tab, setTab] = useState("panoramica");
@@ -3674,6 +3757,7 @@ export default function Fatturazione() {
       {tab === "controlli" && <Controlli key={modello} modello={modello} vai={vai} />}
       {tab === "appartamenti" && <Appartamenti modello={modello} apri={apri} />}
       {tab === "andamento" && <Andamento />}
+      {tab === "ricevute" && <FattureRicevute />}
       {tab === "proprietari" && <Proprietari />}
       {tab === "margini" && <Margini modello={modello} />}
       {tab === "statistiche" && <Statistiche modello={modello} />}
