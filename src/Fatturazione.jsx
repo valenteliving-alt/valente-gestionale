@@ -3214,6 +3214,199 @@ function GraficoMesi({ dati }) {
   );
 }
 
+/* ───────────── Proprietari: rendiconti, bonifici, cedolare, imposta di soggiorno ─────────────
+   Tutto per mese di rendiconto (check-in). I bonifici si riconoscono dai movimenti Finom
+   (fin_movimenti tipo «proprietario», IBAN del proprietario + mese nella causale).
+   Le spunte (rendiconto inviato, cedolare versata, imposta presentata) stanno in fat_adempimenti. */
+const MESI_IT = ["Gennaio","Febbraio","Marzo","Aprile","Maggio","Giugno","Luglio","Agosto","Settembre","Ottobre","Novembre","Dicembre"];
+const causaleMese = (m) => `${MESI_IT[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`;
+const f2 = (n) => (Number(n) || 0).toFixed(2).replace(".", ",");
+
+function stampaRendicontoProprietario(own, righe, mese) {
+  const w = window.open("", "_blank"); if (!w) return;
+  const tot = (k) => righe.reduce((t, r) => t + (Number(r[k]) || 0), 0);
+  const nome = nomeOwn(own);
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Rendiconto ${esc(nome)} ${esc(causaleMese(mese))}</title><style>
+    body{font-family:Arial,Helvetica,sans-serif;color:#222;margin:32px;font-size:12px}h1{font-size:18px;margin:0}.m{color:#666}
+    table{width:100%;border-collapse:collapse;margin-top:18px}th,td{padding:6px 5px;border-bottom:1px solid #ddd;text-align:right;white-space:nowrap}
+    th{font-size:10px;text-transform:uppercase;color:#666}th:nth-child(-n+2),td:nth-child(-n+2){text-align:left;white-space:normal}
+    tfoot td{font-weight:bold;border-top:2px solid #222}.box{margin-top:22px;display:flex;gap:16px}.box div{flex:1;border:1px solid #ccc;border-radius:6px;padding:10px}
+    .box b{display:block;font-size:10px;color:#888;text-transform:uppercase}.big{font-size:18px;font-weight:bold}@media print{button{display:none}}</style></head><body>
+    <b>Valente Living SRL</b><div class="m">Via di Valdibrana 175, 51100 Pistoia · P.IVA 02123860476</div><br>
+    <h1>Rendiconto ${esc(causaleMese(mese))}</h1><div class="m">Per ${esc(nome)}${own?.codice_fiscale ? " · C.F. " + esc(own.codice_fiscale) : ""}</div>
+    <table><thead><tr><th>Soggiorno</th><th>Appartamento / ospite</th><th>Notti</th><th>Pernottamenti</th><th>Pulizie ospite</th><th>Comm. OTA + IVA</th><th>Pulizie (+IVA)</th><th>Valente (IVA incl.)</th><th>Totale</th><th>Cedolare</th><th>Netto</th></tr></thead><tbody>
+    ${righe.map((r) => `<tr><td>${esc(dataBreve(r.arrivo))} – ${esc(dataBreve(r.partenza))}</td><td>${esc(r.nome_proprieta || r.nome_kross)}<br><span class="m">${esc(r.ospite || "")}</span></td><td>${r.notti ?? ""}</td><td>${f2(r.alloggio)}</td><td>${f2(r.pulizie)}</td><td>${f2((Number(r.ota) || 0) + (Number(r.ota_iva) || 0))}</td><td>${f2(r.costo_pulizia_lordo)}</td><td>${f2((Number(r.prov_netta) || 0) + (Number(r.prov_iva) || 0))}</td><td>${f2(r.quota_proprietario_lorda)}</td><td>${f2(r.cedolare)}</td><td>${f2(r.netto_proprietario)}</td></tr>`).join("")}
+    </tbody><tfoot><tr><td colspan="3">Totale</td><td>${f2(tot("alloggio"))}</td><td>${f2(tot("pulizie"))}</td><td>${f2(righe.reduce((t, r) => t + (Number(r.ota) || 0) + (Number(r.ota_iva) || 0), 0))}</td><td>${f2(tot("costo_pulizia_lordo"))}</td><td>${f2(righe.reduce((t, r) => t + (Number(r.prov_netta) || 0) + (Number(r.prov_iva) || 0), 0))}</td><td>${f2(tot("quota_proprietario_lorda"))}</td><td>${f2(tot("cedolare"))}</td><td>${f2(tot("netto_proprietario"))}</td></tr></tfoot></table>
+    <div class="box"><div><b>Totale di competenza</b><span class="big">€ ${f2(tot("quota_proprietario_lorda"))}</span></div><div><b>Cedolare trattenuta e versata da Valente</b><span class="big">€ ${f2(tot("cedolare"))}</span></div><div><b>Netto bonificato</b><span class="big">€ ${f2(tot("netto_proprietario"))}</span></div></div>
+    <p class="m">La cedolare secca è trattenuta da Valente Living SRL come sostituto d'imposta (art. 4, D.L. 50/2017).</p>
+    <p><button onclick="print()">Stampa / salva PDF</button></p></body></html>`);
+  w.document.close();
+}
+
+const testoMailRendiconto = (own, mese, netto, inglese) => {
+  const nome = (own?.nome || "").split(" ")[0] || nomeOwn(own);
+  return inglese
+    ? `Subject: Statement ${causaleMese(mese)}\n\nHi ${nome},\nattached you find the statement for ${causaleMese(mese)}.\nNet amount to you: € ${f2(netto)}, we send the bank transfer by the 10th.\nThe flat tax (cedolare secca) is already withheld and paid by us.\nAny question just write me.\n\nBest,\nTommaso`
+    : `Oggetto: Rendiconto ${causaleMese(mese)}\n\nCiao ${nome},\nti mando in allegato il rendiconto di ${causaleMese(mese).toLowerCase()}.\nIl netto per te è di € ${f2(netto)}, il bonifico parte entro il 10.\nLa cedolare la tratteniamo e la versiamo noi.\nPer qualsiasi dubbio scrivimi.\n\nSaluti,\nTommaso`;
+};
+
+function Proprietari() {
+  const oggiM = new Date().toISOString().slice(0, 7);
+  const [mese, setMese] = useState(meseShift(oggiM, -1));
+  const [anno, setAnno] = useState(oggiM.slice(0, 4));
+  const [d, setD] = useState(null);
+  const [msg, setMsg] = useState("");
+  const [ibanEdit, setIbanEdit] = useState({});
+  const carica = useCallback(async () => {
+    const [pren, owners, mov, ad, imp] = await Promise.all([
+      leggiTutto("v_fat_prenotazione", "?select=id_reservation,proprietario_id,nome_proprieta,nome_kross,ospite,arrivo,partenza,notti,mese_rendiconto,alloggio,pulizie,ota,ota_iva,costo_pulizia_lordo,prov_netta,prov_iva,quota_proprietario_lorda,cedolare,netto_proprietario,sostituto_imposta,cedolare_pct&tipo_gestione=eq.gestione&arrivo=gte.2025-01-01"),
+      leggi("proprietari", "?select=*"),
+      leggi("fin_movimenti", "?select=*&tipo=eq.proprietario&order=eseguito.desc"),
+      leggi("fat_adempimenti", "?select=*"),
+      leggi("v_fat_imposta_comune", "?select=*"),
+    ]);
+    setD({ pren, owners: Object.fromEntries(owners.map((o) => [o.id, o])), mov, ad, imp });
+  }, []);
+  useEffect(() => { carica(); }, [carica]);
+
+  const fatto = (tipo, periodo, chiave = "") => (d?.ad || []).find((x) => x.tipo === tipo && x.periodo === periodo && (x.chiave || "") === chiave);
+  const segna = async (tipo, periodo, chiave, v, importo) => {
+    const ok = await inserisciOAggiorna("fat_adempimenti", { tipo, periodo, chiave: chiave || "", fatto: v, fatto_il: v ? new Date().toISOString() : null, importo: importo ?? null, aggiornato_il: new Date().toISOString() }, "tipo,periodo,chiave");
+    if (!ok) setMsg("Salvataggio non riuscito."); carica();
+  };
+  const salvaIban = async (id) => { const v = String(ibanEdit[id] || "").replace(/\s+/g, "").toUpperCase(); if (await aggiorna("proprietari", `id=eq.${id}`, { iban: v || null })) { setIbanEdit((x) => ({ ...x, [id]: undefined })); carica(); } else setMsg("IBAN non salvato."); };
+
+  const perOwner = useMemo(() => {
+    if (!d) return [];
+    const m = new Map();
+    d.pren.filter((r) => r.mese_rendiconto === mese).forEach((r) => {
+      const k = r.proprietario_id || "senza"; if (!m.has(k)) m.set(k, []); m.get(k).push(r);
+    });
+    const causale = causaleMese(mese).toLowerCase();
+    return [...m.entries()].map(([id, righe]) => {
+      const own = d.owners[id] || null;
+      const somma = (k) => righe.reduce((t, r) => t + (Number(r[k]) || 0), 0);
+      const netto = somma("netto_proprietario");
+      const pagati = own?.iban ? d.mov.filter((x) => (x.iban_controparte || "").replace(/\s/g, "") === own.iban && String(x.descrizione || "").toLowerCase().includes(causale)) : [];
+      const pagato = pagati.reduce((t, x) => t + Number(x.importo || 0), 0);
+      return { id, own, righe, lordo: somma("quota_proprietario_lorda"), ced: somma("cedolare"), netto, pagato, pagati, app: [...new Set(righe.map((r) => r.nome_proprieta || r.nome_kross))].join(", ") };
+    }).sort((a, b) => nomeOwn(a.own).localeCompare(nomeOwn(b.own), "it"));
+  }, [d, mese]);
+
+  const distinta = async () => {
+    const XLSX = await import("xlsx");
+    const righe = perOwner.filter((o) => o.netto > 0.009 && o.pagato + 0.01 < o.netto).map((o) => ({
+      Beneficiario: nomeOwn(o.own) || "—", IBAN: o.own?.iban || "MANCA IBAN", Importo: Math.round((o.netto - o.pagato) * 100) / 100,
+      Causale: `Corrispettivo proprietario ${causaleMese(mese)}`, Appartamento: o.app,
+    }));
+    const ws = XLSX.utils.json_to_sheet(righe); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Bonifici");
+    XLSX.writeFile(wb, `Bonifici proprietari ${mese}.xlsx`);
+  };
+  const annuale = async () => {
+    const XLSX = await import("xlsx");
+    const m = new Map();
+    d.pren.filter((r) => String(r.mese_rendiconto || "").startsWith(anno)).forEach((r) => {
+      const k = r.proprietario_id || "senza"; const x = m.get(k) || { lordo: 0, ced: 0, netto: 0, n: 0 };
+      x.lordo += Number(r.quota_proprietario_lorda) || 0; x.ced += Number(r.cedolare) || 0; x.netto += Number(r.netto_proprietario) || 0; x.n += 1; m.set(k, x);
+    });
+    const righe = [...m.entries()].map(([id, x]) => { const o = d.owners[id]; return { Proprietario: nomeOwn(o) || "senza proprietario", "Codice fiscale": o?.codice_fiscale || "", Prenotazioni: x.n, "Corrispettivi lordi": Math.round(x.lordo * 100) / 100, "Cedolare trattenuta": Math.round(x.ced * 100) / 100, "Netto pagato": Math.round(x.netto * 100) / 100 }; });
+    const ws = XLSX.utils.json_to_sheet(righe); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, `Anno ${anno}`);
+    XLSX.writeFile(wb, `Riepilogo proprietari ${anno} (per certificazioni).xlsx`);
+  };
+
+  if (!d) return <Vuoto t="Preparo rendiconti e adempimenti…" />;
+  const mesi = Array.from({ length: 18 }, (_, i) => meseShift(oggiM, -i));
+  const tot = perOwner.reduce((t, o) => ({ netto: t.netto + o.netto, ced: t.ced + o.ced, pagato: t.pagato + o.pagato }), { netto: 0, ced: 0, pagato: 0 });
+  const daPagare = perOwner.filter((o) => o.netto > 0.009 && o.pagato + 0.01 < o.netto);
+  const senzaIban = perOwner.filter((o) => o.netto > 0.009 && !o.own?.iban).length;
+  const inviati = perOwner.filter((o) => fatto("rendiconto_proprietario", mese, o.id)?.fatto).length;
+  const mesePag = meseShift(mese, 1), meseVers = meseShift(mese, 2);
+  const cedFatto = fatto("cedolare", mese)?.fatto;
+  const ultimi = mesi.slice(1, 7).map((m) => ({ m, ced: d.pren.filter((r) => r.mese_rendiconto === m).reduce((t, r) => t + (Number(r.cedolare) || 0), 0), ok: fatto("cedolare", m)?.fatto }));
+  const imp = d.imp.filter((x) => String(x.anno) === anno && Number(x.imposta) > 0).sort((a, b) => b.trimestre - a.trimestre || a.comune.localeCompare(b.comune, "it"));
+
+  return (
+    <div style={{ display: "grid", gap: 16 }}>
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        <select value={mese} onChange={(e) => setMese(e.target.value)} style={{ width: 190 }}>{mesi.map((m) => <option key={m} value={m}>{meseEsteso(m)}</option>)}</select>
+        <span className="muted">Mese di rendiconto (check-in). I bonifici si pagano il mese dopo.</span>
+        {msg && <span className="pill warn">{msg}</span>}
+      </div>
+      <div className="kpis">
+        <Kpi t="Netto ai proprietari" v={euro(tot.netto)} n={`${perOwner.length} proprietari`} />
+        <Kpi t="Già bonificato" v={euro(tot.pagato)} tono={daPagare.length ? "warn" : "ok"} n={daPagare.length ? `${daPagare.length} da pagare · ${euro(daPagare.reduce((t, o) => t + o.netto - o.pagato, 0))}` : "tutto pagato"} />
+        <Kpi t="Rendiconti inviati" v={`${inviati} / ${perOwner.length}`} tono={inviati < perOwner.length ? "warn" : "ok"} />
+        <Kpi t="Cedolare trattenuta" v={euro(tot.ced)} tono={cedFatto ? "ok" : "warn"} n={cedFatto ? "segnata come versata" : `da versare entro il 16 ${meseEsteso(meseVers).toLowerCase()}`} />
+      </div>
+
+      <div className="card" style={{ overflow: "hidden" }}>
+        <div className="sec" style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
+          <div><h2>Rendiconti e bonifici · {meseEsteso(mese)}</h2>
+            <div className="sub">Il bonifico risulta pagato quando su Finom c'è un'uscita all'IBAN del proprietario con «{causaleMese(mese)}» nella causale.{senzaIban ? ` ${senzaIban} proprietari senza IBAN: inseriscilo sulla riga.` : ""}</div></div>
+          <button className="btn pri" onClick={distinta} disabled={!daPagare.length}>Scarica distinta bonifici ({daPagare.length})</button>
+        </div>
+        <div style={{ overflowX: "auto" }}>
+          <table>
+            <thead><tr><th>Proprietario</th><th className="num">Totale</th><th className="num">Cedolare</th><th className="num">Netto</th><th>Bonifico</th><th>IBAN</th><th>Rendiconto</th></tr></thead>
+            <tbody>{perOwner.map((o) => {
+              const inv = fatto("rendiconto_proprietario", mese, o.id);
+              const stato = o.netto <= 0.009 ? <span className="muted">niente da pagare</span>
+                : o.pagato + 0.01 >= o.netto ? <span className="pill ok">pagato {euro(o.pagato)} · {dataBreve(String(o.pagati[0]?.eseguito).slice(0, 10))}</span>
+                : o.pagato > 0 ? <span className="pill warn">pagati {euro(o.pagato)}, mancano {euro(o.netto - o.pagato)}</span>
+                : <span className="pill warn">da pagare</span>;
+              const straniero = o.own?.iban && !o.own.iban.startsWith("IT");
+              return (
+                <tr key={o.id} style={{ cursor: "default" }}>
+                  <td style={{ whiteSpace: "normal" }}>{nomeOwn(o.own) || <span className="pill warn">proprietario non collegato</span>}<div className="muted">{o.app} · {o.righe.length} prenotazioni</div></td>
+                  <td className="num">{euro(o.lordo)}</td><td className="num">{euro(o.ced)}</td><td className="num" style={{ fontWeight: 600 }}>{euro(o.netto)}</td>
+                  <td>{stato}</td>
+                  <td>{o.own ? (ibanEdit[o.id] !== undefined
+                    ? <span style={{ display: "flex", gap: 6 }}><input value={ibanEdit[o.id]} onChange={(e) => setIbanEdit((x) => ({ ...x, [o.id]: e.target.value }))} style={{ width: 220 }} /><button className="btn btn-xs" onClick={() => salvaIban(o.id)}>Salva</button></span>
+                    : <span className="muted" style={{ cursor: "pointer" }} onClick={() => setIbanEdit((x) => ({ ...x, [o.id]: o.own.iban || "" }))}>{o.own.iban || <span className="pill warn">manca · clicca</span>}</span>) : "—"}</td>
+                  <td><span style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                    <button className="btn btn-xs" onClick={() => stampaRendicontoProprietario(o.own, o.righe, mese)}>PDF</button>
+                    <button className="btn btn-xs" onClick={async () => { try { await navigator.clipboard.writeText(testoMailRendiconto(o.own, mese, o.netto, straniero)); setMsg("Testo mail copiato."); } catch { setMsg("Copia non riuscita."); } }}>Testo mail{straniero ? " (EN)" : ""}</button>
+                    {o.own?.email && <a className="btn btn-xs" href={`mailto:${o.own.email}?subject=${encodeURIComponent("Rendiconto " + causaleMese(mese))}&body=${encodeURIComponent(testoMailRendiconto(o.own, mese, o.netto, straniero).split("\n").slice(2).join("\n"))}`}>Apri mail</a>}
+                    <label style={{ display: "flex", gap: 4, alignItems: "center", fontSize: 12 }}><input type="checkbox" checked={!!inv?.fatto} onChange={(e) => segna("rendiconto_proprietario", mese, o.id, e.target.checked, o.netto)} />inviato</label>
+                  </span></td>
+                </tr>);
+            })}</tbody>
+          </table>
+        </div>
+        <div className="hint" style={{ padding: "0 18px 14px" }}>«Apri mail» prepara la mail nel tuo programma di posta: il PDF va allegato a mano (dal tasto PDF → salva come PDF). Niente parte da solo.</div>
+      </div>
+
+      <div className="card" style={{ padding: 18 }}>
+        <h2>Cedolare trattenuta ai proprietari</h2>
+        <div className="sub" style={{ marginBottom: 10 }}>Rendiconto di {meseEsteso(mese).toLowerCase()} → bonifici a {meseEsteso(mesePag).toLowerCase()} → ritenuta da versare con F24 entro il 16 {meseEsteso(meseVers).toLowerCase()}. Scadenza e codice tributo da confermare col commercialista.</div>
+        <table><thead><tr><th>Rendiconto</th><th className="num">Cedolare</th><th>Scadenza indicativa</th><th>Versata</th></tr></thead><tbody>
+          {[{ m: mese, ced: tot.ced, ok: cedFatto }, ...ultimi].map((x) => (
+            <tr key={x.m} style={{ cursor: "default" }}><td>{meseEsteso(x.m)}</td><td className="num">{euro(x.ced)}</td><td>16 {meseEsteso(meseShift(x.m, 2)).toLowerCase()}</td>
+              <td><input type="checkbox" checked={!!x.ok} onChange={(e) => segna("cedolare", x.m, "", e.target.checked, x.ced)} /></td></tr>))}
+        </tbody></table>
+      </div>
+
+      <div className="card" style={{ padding: 18 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
+          <div><h2>Imposta di soggiorno per Comune · {anno}</h2><div className="sub">Somma della tassa di soggiorno incassata, per trimestre. Ogni Comune ha le sue scadenze: spunta quando la dichiarazione è fatta.</div></div>
+          <select value={anno} onChange={(e) => setAnno(e.target.value)} style={{ width: 110 }}>{[...new Set([oggiM.slice(0, 4), String(Number(oggiM.slice(0, 4)) - 1), String(Number(oggiM.slice(0, 4)) + 1)])].map((y) => <option key={y} value={y}>{y}</option>)}</select>
+        </div>
+        <table style={{ marginTop: 10 }}><thead><tr><th>Trimestre</th><th>Comune</th><th className="num">Prenotazioni</th><th className="num">Notti</th><th className="num">Imposta</th><th>Fatta</th></tr></thead><tbody>
+          {imp.length ? imp.map((x) => { const per = `${x.anno}-T${x.trimestre}`; return (
+            <tr key={per + x.comune} style={{ cursor: "default" }}><td>{x.trimestre}° trimestre</td><td>{x.comune}</td><td className="num">{x.prenotazioni}</td><td className="num">{x.notti ?? "—"}</td><td className="num">{euro(x.imposta)}</td>
+              <td><input type="checkbox" checked={!!fatto("imposta_soggiorno", per, x.comune)?.fatto} onChange={(e) => segna("imposta_soggiorno", per, x.comune, e.target.checked, Number(x.imposta))} /></td></tr>); })
+            : <tr><td colSpan={6} className="muted">Nessuna imposta in questo anno.</td></tr>}
+        </tbody></table>
+      </div>
+
+      <div className="card" style={{ padding: 18, display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+        <div><h2>Riepilogo annuale per proprietario</h2><div className="sub">Corrispettivi lordi, cedolare trattenuta e netto pagato per ogni proprietario nel {anno}: la base per le certificazioni di fine anno, da girare al commercialista.</div></div>
+        <button className="btn" onClick={annuale}>Scarica Excel {anno}</button>
+      </div>
+    </div>
+  );
+}
+
 /* ───────────── Andamento: come va l'azienda, mese per mese ─────────────
    Tutto da calcolaMargini (stessi numeri della scheda Margini): ricavo di Valente,
    costi (PM, agenti, pulizie, affitti, fissi, bollette) e margine, gestioni + sublocazioni. */
@@ -3398,7 +3591,7 @@ const TEMI = {
   gestione: { acc: "#4F46E5", acc2: "#EEF2FF", nome: "Gestioni", desc: "Appartamenti dei proprietari · noi prendiamo la provvigione" },
   sublocazione: { acc: "#0F766E", acc2: "#E6F4F1", nome: "Sublocazioni", desc: "Appartamenti in affitto a noi · l'incasso è nostro" },
 };
-const TABS = [["panoramica", "Panoramica", "home"], ["andamento", "Andamento", "chart"], ["prenotazioni", "Prenotazioni", "list"], ["fatture", "Fatture", "doc"], ["rendiconto", "Rendiconto mensile", "doc"], ["margini", "Margini", "chart"], ["statistiche", "Statistiche", "list"], ["cassa", "Cassa", "euro"], ["appartamenti", "Appartamenti", "home"]];
+const TABS = [["panoramica", "Panoramica", "home"], ["andamento", "Andamento", "chart"], ["proprietari", "Proprietari", "user"], ["prenotazioni", "Prenotazioni", "list"], ["fatture", "Fatture", "doc"], ["rendiconto", "Rendiconto mensile", "doc"], ["margini", "Margini", "chart"], ["statistiche", "Statistiche", "list"], ["cassa", "Cassa", "euro"], ["appartamenti", "Appartamenti", "home"]];
 const TABS_ALTRO = [["controlli", "Controlli", "check"], ["persone", "Persone", "user"], ["costi", "Costi", "euro"], ["impostazioni", "Impostazioni", "gear"]];
 
 export default function Fatturazione() {
@@ -3470,6 +3663,7 @@ export default function Fatturazione() {
       {tab === "controlli" && <Controlli key={modello} modello={modello} vai={vai} />}
       {tab === "appartamenti" && <Appartamenti modello={modello} apri={apri} />}
       {tab === "andamento" && <Andamento />}
+      {tab === "proprietari" && <Proprietari />}
       {tab === "margini" && <Margini modello={modello} />}
       {tab === "statistiche" && <Statistiche modello={modello} />}
       {tab === "cassa" && <Cassa />}
