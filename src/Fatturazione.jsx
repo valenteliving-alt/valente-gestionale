@@ -170,9 +170,12 @@ function InfoI({ testo, t }) {
     {a && <div style={{ fontSize: 11.5, color: "var(--ink2)", fontWeight: 400, textTransform: "none", letterSpacing: 0, marginTop: 6, lineHeight: 1.4 }}>{testo}</div>}
   </>;
 }
-const Kpi = ({ t, v, n, tono, info }) => (
+/* Etichetta IVA, sempre uguale ovunque: arancione = con IVA, verde = senza IVA, grigio = l'IVA non c'entra. */
+const IVA_STILE = { con: ["con IVA", "#FFF4E5", "#B45309"], senza: ["senza IVA", "#E8F5EC", "#15803D"], no: ["IVA non prevista", "#F1F5F9", "#64748B"] };
+const Iva = ({ k }) => { const x = IVA_STILE[k]; if (!x) return null; return <span style={{ display: "inline-block", marginLeft: 6, padding: "1px 7px", borderRadius: 99, background: x[1], color: x[2], fontSize: 10.5, fontWeight: 600, letterSpacing: 0, textTransform: "none", whiteSpace: "nowrap", verticalAlign: "middle" }}>{x[0]}</span>; };
+const Kpi = ({ t, v, n, tono, info, iva }) => (
   <div className="card kpi">
-    <div className="t">{t}{info && <InfoI testo={info} t={t} />}</div>
+    <div className="t">{t}<Iva k={iva} />{info && <InfoI testo={info} t={t} />}</div>
     <div className="v" style={{ color: tono === "warn" ? "var(--warn)" : tono === "ok" ? "var(--ok)" : undefined }}>{v}</div>
     {n && <div className="n">{n}</div>}
   </div>
@@ -305,9 +308,9 @@ function useBasi() {
 
 /* Dove vanno i soldi pagati dall'ospite: una barra a colori per prenotazione. */
 const SOLDI = [
-  ["valente", "Valente", "#16A34A"], ["pm", "Property manager", "#EAB308"], ["agente", "Agente", "#8B5CF6"],
-  ["pulizia", "Pulizie", "#0EA5E9"], ["ota", "Portale (Airbnb/Booking)", "#F97316"], ["tasse", "Tasse (IVA, cedolare)", "#BE185D"],
-  ["proprietario", "Proprietario", "#94A3B8"],
+  ["valente", "Valente", "#16A34A", "senza"], ["pm", "Property manager", "#EAB308", "senza"], ["agente", "Agente", "#8B5CF6", "senza"],
+  ["pulizia", "Pulizie", "#0EA5E9", "senza"], ["ota", "Portale (Airbnb/Booking)", "#F97316", "con"], ["tasse", "Tasse: tutta l'IVA e la cedolare", "#BE185D", null],
+  ["proprietario", "Proprietario, netto", "#94A3B8", "no"],
 ];
 function scomponi(r, c) {
   const n = (x) => Number(x) || 0;
@@ -339,18 +342,19 @@ function BarraSoldi({ r, c, grande }) {
     <div style={{ display: "grid", gap: 12 }}>
       {barra}
       <div style={{ display: "grid", gap: 2 }}>
-        {SOLDI.map(([k, t, col]) => {
+        {SOLDI.map(([k, t, col, iva]) => {
           const v = s[k] || 0;
           if (Math.abs(v) < 0.005) return null;
           return (
             <div key={k} className="row" style={{ alignItems: "center" }}>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 8, color: "var(--ink2)" }}><span className="dot" style={{ background: col, width: 10, height: 10, borderRadius: 3 }} />{t}</span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 8, color: "var(--ink2)" }}><span className="dot" style={{ background: col, width: 10, height: 10, borderRadius: 3 }} />{t}<Iva k={iva} /></span>
               <span style={{ fontWeight: k === "valente" ? 650 : 400, color: k === "valente" ? (v < 0 ? "var(--err)" : "#15803D") : undefined }}>
                 {euro(v)} <span className="muted" style={{ marginLeft: 6 }}>{tot ? `${Math.round((v / tot) * 100)}%` : ""}</span></span>
             </div>
           );
         })}
-        <div className="row tot"><span style={{ color: "var(--ink)" }}>Pagato dall'ospite</span><span>{euro(tot)}</span></div>
+        <div className="row tot"><span style={{ color: "var(--ink)" }}>Pagato dall'ospite<Iva k="con" /></span><span>{euro(tot)}</span></div>
+        <div className="hint">L'IVA è tutta nella riga «Tasse»: le altre voci sono già senza IVA, così la somma torna con quello che ha pagato l'ospite.</div>
       </div>
     </div>
   );
@@ -2774,7 +2778,7 @@ function Persone({ ruolo }) {
 const COLONNE_G = [
   ["arrivo", "Arrivo"], ["ospite", "Ospite"], ["canale", "Canale"], ["notti", "Notti"],
   ["pernottamenti", "Pernottamenti"], ["pulizieOspite", "Pulizie ospite"], ["ota", "Comm. OTA + IVA"], ["costoPul", "Costo ditta pulizie"],
-  ["base", "Base di calcolo"], ["percValente", "% Valente (IVA incl.)"], ["proprietario", "Totale proprietario"], ["imposta", "Imposta trattenuta"],
+  ["base", "Base di calcolo"], ["percValente", "% Valente"], ["proprietario", "Totale proprietario"], ["imposta", "Imposta trattenuta"],
   ["netto", "Netto proprietario"], ["agente", "Agente"], ["pm", "Property manager"], ["resta", "Resta a Valente"],
 ];
 const COLONNE_S = [
@@ -2782,6 +2786,9 @@ const COLONNE_S = [
   ["pernottamenti", "Pernottamenti"], ["pulizieOspite", "Pulizie ospite"], ["totale", "Totale ospite"], ["ota", "Comm. OTA + IVA"],
   ["ricavo", "Ricavo (senza IVA, − OTA)"], ["costoPul", "Costo pulizia"], ["pm", "Property manager"], ["resta", "Resta a Valente"],
 ];
+/* Per ogni colonna del rendiconto: con IVA, senza IVA o IVA non prevista (soldi del proprietario, imposte). */
+const IVA_COL_G = { pernottamenti: "no", pulizieOspite: "con", ota: "con", costoPul: "senza", base: "no", percValente: "con", proprietario: "no", imposta: "no", netto: "no", agente: "senza", pm: "senza", resta: "senza" };
+const IVA_COL_S = { pernottamenti: "con", pulizieOspite: "con", totale: "con", ota: "senza", ricavo: "senza", costoPul: "senza", pm: "senza", resta: "senza" };
 const NUMERICHE = new Set(["notti", "pernottamenti", "pulizieOspite", "ota", "costoPul", "base", "percValente", "proprietario", "imposta", "netto", "agente", "pm", "resta", "totale", "ricavo"]);
 
 /* Notti di un soggiorno che cadono nel mese m (YYYY-MM): l'ultima notte è quella prima della partenza. */
@@ -2910,15 +2917,16 @@ function RendicontoMensile({ modello }) {
       <div>
         {own && <div style={{ marginBottom: 6 }}><b style={{ fontSize: 15 }}>Valente Living SRL</b><div className="muted">Via di Valdibrana 175, 51100 Pistoia · P.IVA 02123860476</div></div>}
         <h2 style={{ fontSize: 18 }}>{own ? `Rendiconto per ${own}` : `Rendiconto ${sub ? "sublocazioni" : "gestioni"}`} · {meseEsteso(mese)}{app ? ` · ${app}` : ""}</h2>
+        <div style={{ marginTop: 6, display: "flex", gap: 4, flexWrap: "wrap", alignItems: "center", fontSize: 12 }} className="muted">Ogni colonna ha l'etichetta:<Iva k="con" /><Iva k="senza" /><Iva k="no" /><span>(soldi del proprietario e imposte: l'IVA non c'entra)</span></div>
         <div className="sub">{criterio === "competenza" ? `${voci.length} prenotazioni con notti nel mese · importi divisi per notti (competenza)` : `${voci.length} prenotazioni con check-in nel mese`} · importi in euro</div>
       </div>
       <div className="kpis">
-        <Kpi t="Pernottamenti" v={euro(somma(voci, "pernottamenti"))} />
-        <Kpi t="Commissioni OTA + IVA" v={euro(somma(voci, "ota"))} />
-        {!sub && <Kpi t="Netto ai proprietari" v={euro(somma(voci, "netto"))} n={`imposta trattenuta ${euro(somma(voci, "imposta"))}`} />}
-        {sub && <Kpi t="Ricavo" v={euro(somma(voci, "ricavo"))} />}
-        {!sub && !own && <Kpi t="Provvigione Valente" v={euro(somma(voci, "percValente"))} n={`IVA inclusa · ${euro(somma(voci, "percValente") / 1.22)} senza IVA · dopo PM e agenti ${euro(somma(voci, "percValente") / 1.22 - somma(voci, "pm") - somma(voci, "agente"))}`} info="È la «Percentuale Property Manager» di Kross: la % di Valente sulla base di calcolo (pernottamenti meno commissione OTA con IVA meno pulizie). Le pulizie non ci sono dentro. «Dopo PM e agenti» toglie la quota di Francesco e degli agenti." />}
-        {!own && <Kpi t="Resta a Valente" v={euro(somma(voci, "resta"))} n="prima dei costi fissi" tono={somma(voci, "resta") < 0 ? "warn" : "ok"} />}
+        <Kpi t="Pernottamenti" v={euro(somma(voci, "pernottamenti"))} iva={sub ? "con" : "no"} />
+        <Kpi t="Commissioni OTA" v={euro(somma(voci, "ota"))} iva={sub ? "senza" : "con"} />
+        {!sub && <Kpi t="Netto ai proprietari" iva="no" v={euro(somma(voci, "netto"))} n={`imposta trattenuta ${euro(somma(voci, "imposta"))}`} />}
+        {sub && <Kpi t="Ricavo" iva="senza" v={euro(somma(voci, "ricavo"))} />}
+        {!sub && !own && <Kpi t="Provvigione Valente" iva="con" v={euro(somma(voci, "percValente"))} n={`Senza IVA ${euro(somma(voci, "percValente") / 1.22)} · dopo PM e agenti ${euro(somma(voci, "percValente") / 1.22 - somma(voci, "pm") - somma(voci, "agente"))} senza IVA`} info="È la «Percentuale Property Manager» di Kross: la % di Valente sulla base di calcolo (pernottamenti meno commissione OTA con IVA meno pulizie). Le pulizie non ci sono dentro. «Dopo PM e agenti» toglie la quota di Francesco e degli agenti." />}
+        {!own && <Kpi t="Resta a Valente" iva="senza" v={euro(somma(voci, "resta"))} n="prima dei costi fissi" tono={somma(voci, "resta") < 0 ? "warn" : "ok"} />}
       </div>
       {mancano > 0 && !own && <div className="note warn noprint"><Ico n="warn" />{mancano} prenotazioni non hanno il costo pulizia: il «Resta a Valente» è più alto del vero. Inseriscilo dalla scheda dell'appartamento o sulla singola prenotazione.</div>}
       {!voci.length ? <div className="card"><Vuoto t="Nessuna prenotazione in questo mese." /></div> : gruppi.map(([g, lista]) => (
@@ -2929,7 +2937,7 @@ function RendicontoMensile({ modello }) {
           </div>
           <div style={{ overflowX: "auto" }}>
             <table>
-              <thead><tr>{VIS.map(([k, l]) => <th key={k} className={NUMERICHE.has(k) ? "num" : ""}>{l}</th>)}</tr></thead>
+              <thead><tr>{VIS.map(([k, l]) => <th key={k} className={NUMERICHE.has(k) ? "num" : ""} style={{ verticalAlign: "bottom" }}>{l}{(sub ? IVA_COL_S : IVA_COL_G)[k] && <div style={{ marginTop: 3 }}><Iva k={(sub ? IVA_COL_S : IVA_COL_G)[k]} /></div>}</th>)}</tr></thead>
               <tbody>
                 {lista.map((x) => (
                   <tr key={x.r.id_reservation} style={{ cursor: "default" }}>
@@ -3442,10 +3450,10 @@ function Proprietari() {
         {msg && <span className="pill warn">{msg}</span>}
       </div>
       <div className="kpis">
-        <Kpi t="Netto ai proprietari" v={euro(tot.netto)} n={`${perOwner.length} proprietari`} />
+        <Kpi t="Netto ai proprietari" iva="no" v={euro(tot.netto)} n={`${perOwner.length} proprietari`} />
         <Kpi t="Già bonificato" v={euro(tot.pagato)} tono={daPagare.length ? "warn" : "ok"} n={daPagare.length ? `${daPagare.length} da pagare · ${euro(daPagare.reduce((t, o) => t + o.netto - o.pagato, 0))}` : "tutto pagato"} />
         <Kpi t="Rendiconti inviati" v={`${inviati} / ${perOwner.length}`} tono={inviati < perOwner.length ? "warn" : "ok"} />
-        <Kpi t="Cedolare trattenuta" v={euro(tot.ced)} tono={cedFatto ? "ok" : "warn"} n={cedFatto ? "segnata come versata" : `da versare entro il 16 ${meseEsteso(meseVers).toLowerCase()}`} />
+        <Kpi t="Cedolare trattenuta" iva="no" v={euro(tot.ced)} tono={cedFatto ? "ok" : "warn"} n={cedFatto ? "segnata come versata" : `da versare entro il 16 ${meseEsteso(meseVers).toLowerCase()}`} />
       </div>
 
       <div className="card" style={{ overflow: "hidden" }}>
@@ -3552,7 +3560,7 @@ function Andamento() {
   const Conf = ({ k, label }) => {
     const v = dati.ora[k], vp = dati.p[k], va = dati.a?.[k];
     const dp = delta(v, vp), da = va != null ? delta(v, va) : null;
-    return <Kpi t={label} v={euro(v)} tono={k === "margine" ? (v < 0 ? "warn" : "ok") : undefined}
+    return <Kpi t={label} iva={k === "incasso" ? "con" : k === "n" ? undefined : "senza"} v={euro(v)} tono={k === "margine" ? (v < 0 ? "warn" : "ok") : undefined}
       n={[dp && `${dp} vs ${vista === "anno" ? dati.prec : meseEsteso(dati.prec).toLowerCase()}`, da && `${da} vs ${meseEsteso(dati.annoPrima).toLowerCase()}`].filter(Boolean).join(" · ") || "nessun confronto disponibile"} />;
   };
   const rossi = dati.app.filter((x) => x.margine < 0);
@@ -3577,13 +3585,13 @@ function Andamento() {
       </div>
       <div className="kpis">
         <Conf k="incasso" label="Pagato dagli ospiti" />
-        <Conf k="ricavo" label="Ricavo Valente (senza IVA)" />
+        <Conf k="ricavo" label="Ricavo Valente" />
         <Conf k="costi" label="Costi" />
         <Conf k="margine" label="Margine" />
       </div>
       <div className="kpis">
-        <Kpi t="Margine gestioni" v={euro(dati.ora.g)} tono={dati.ora.g < 0 ? "warn" : "ok"} />
-        <Kpi t="Margine sublocazioni" v={euro(dati.ora.s)} tono={dati.ora.s < 0 ? "warn" : "ok"} />
+        <Kpi t="Margine gestioni" iva="senza" v={euro(dati.ora.g)} tono={dati.ora.g < 0 ? "warn" : "ok"} />
+        <Kpi t="Margine sublocazioni" iva="senza" v={euro(dati.ora.s)} tono={dati.ora.s < 0 ? "warn" : "ok"} />
         <Kpi t="Prenotazioni" v={String(dati.ora.n)} n={delta(dati.ora.n, dati.p.n) ? `${delta(dati.ora.n, dati.p.n)} vs periodo prima` : ""} />
         <Kpi t="Appartamenti in perdita" v={String(rossi.length)} tono={rossi.length ? "warn" : "ok"} n={rossi.length ? rossi.slice(0, 3).map((x) => x.a.nome_kross).join(", ") + (rossi.length > 3 ? "…" : "") : "nessuno"} />
       </div>
