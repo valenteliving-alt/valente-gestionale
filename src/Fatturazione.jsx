@@ -3326,6 +3326,7 @@ export default function Fatturazione() {
         <h1>Fatturazione</h1>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span className="muted">Kross {oraIt(stato?.ultimo_sync)}</span>
+          <button className="btn" onClick={() => window.location.reload()} title="Ricarica i dati dell'app">Ricarica</button>
           <button className="btn" onClick={sincronizza} disabled={lavoro} title="Sincronizza con Kross" style={{ padding: "6px 10px" }}><Ico n="sync" s={15} />{lavoro ? "…" : ""}</button>
         </div>
       </div>
