@@ -1022,7 +1022,7 @@ function Controlli({ modello, vai }) {
   useEffect(() => { (async () => {
     const da = (() => { const x = new Date(); x.setMonth(x.getMonth() - 3); x.setDate(1); return x.toISOString().slice(0, 10); })();
     const oggi = new Date().toISOString().slice(0, 10);
-    const [regole, app, conf, imp, bozAvv, bon, storni] = await Promise.all([
+    const [regole, app, conf, imp, bozAvv, bon, storni, sett] = await Promise.all([
       leggi("fat_regole", "?select=id_room_type,modello,confermata,costo_pulizia,pulizie_dipendente,pulizie_proprietario_diretto,commissione"),
       leggi("kross_appartamenti", "?select=id_room_type,nome_kross,tipo_gestione"),
       leggiTutto("v_fat_confronto_kross", `?select=*&arrivo=gte.${da}&arrivo=lte.${oggi}&order=arrivo.desc`),
@@ -1030,8 +1030,9 @@ function Controlli({ modello, vai }) {
       conta("fat_bozze", "&stato=eq.bozza&avvisi=neq.{}"),
       conta("v_fin_movimenti_da_abbinare"),
       conta("v_fat_da_stornare"),
+      leggi("v_fat_da_sistemare", "?select=*"),
     ]);
-    setD({ regole, app, conf, imp, bozAvv, bon, storni });
+    setD({ regole, app, conf, imp, bozAvv, bon, storni, sett });
   })(); }, []);
   if (!d) return <Vuoto t="Preparo i controlli…" />;
   const nome = Object.fromEntries(d.app.map((a) => [a.id_room_type, a.nome_kross]));
@@ -1059,6 +1060,15 @@ function Controlli({ modello, vai }) {
   const cella = (c, t) => imp.find((x) => x.comune === c && x.trimestre === t);
   return (
     <div style={{ display: "grid", gap: 16 }}>
+      <div className="card" style={{ overflow: "hidden" }}>
+        <div className="sec"><h2>Lista della settimana</h2><div className="sub">Tutto quello che è rimasto indietro, con chi se ne occupa. Ogni lunedì mattina arriva anche come riepilogo.</div></div>
+        {(d.sett || []).map((x, k) => (
+          <div key={k} className="aitem" onClick={() => vai(x.dove)} style={{ alignItems: "center" }}>
+            <span className={"pill " + (x.numero ? "warn" : "ok")} style={{ minWidth: 34, justifyContent: "center" }}>{x.numero}</span>
+            <div style={{ flex: 1 }}>{x.voce}{x.importo != null && x.numero > 0 && <span className="muted"> · {euro(x.importo)}</span>}</div>
+            <span className="pill">{x.chi}</span>
+          </div>))}
+      </div>
       <div className="card" style={{ overflow: "hidden" }}>
         <div className="sec"><h2>Cose da sistemare</h2><div className="sub">Il riepilogo di quello che blocca o sporca la fatturazione. Clicca per andare a sistemarlo.</div></div>
         {todo.map(([n, t, dove, nomi], k) => (
