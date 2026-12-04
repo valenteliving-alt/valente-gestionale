@@ -2848,7 +2848,9 @@ const mesiDelSoggiorno = (r) => {
 
 function RendicontoMensile({ modello }) {
   const sub = modello === "sublocazione";
-  const [criterio, setCriterio] = useState("checkin");   // "checkin" = tutto nel mese di arrivo; "competenza" = diviso per notti
+  const [criterio, setCriterio] = useState("checkin");
+  const basi = useBasi();
+  const [aperta, setAperta] = useState(null);   // "checkin" = tutto nel mese di arrivo; "competenza" = diviso per notti
   const [righe, setRighe] = useState(null);
   const [ana, setAna] = useState({});
   const [cfg, setCfg] = useState({ ivaSub: 10, comp: {} });
@@ -2931,6 +2933,7 @@ function RendicontoMensile({ modello }) {
   if (!righe) return <Vuoto t="Preparo il rendiconto…" />;
   return (
     <div style={{ display: "grid", gap: 16 }} className="rend">
+      {aperta && basi.pronto && <div className="noprint"><DettaglioPrenotazione r={aperta} a={basi.ana[aperta.id_room_type]} chiudi={() => setAperta(null)} conto={basi.conto(aperta)} costoSalvato={basi.pul[aperta.id_reservation]} salvato={() => basi.caricaPulizie()} /></div>}
       <style>{`.rend table{font-size:12px}.rend th,.rend td{padding:8px 8px;white-space:nowrap}.rend th{font-size:10.5px}.rend td:nth-child(2){white-space:normal;min-width:110px}@media print{body *{visibility:hidden}.rend,.rend *{visibility:visible}.rend{position:absolute;left:0;top:0;width:100%}.rend .noprint{display:none!important}.fx table{font-size:9px}.fx td,.fx th{padding:4px 5px}}`}</style>
       <div className="noprint" style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
         <select value={mese} onChange={(e) => { setMese(e.target.value); setApp(""); }} style={{ width: 190 }}>
@@ -2980,7 +2983,7 @@ function RendicontoMensile({ modello }) {
               <thead><tr>{VIS.map(([k, l]) => <th key={k} className={NUMERICHE.has(k) ? "num" : ""} style={{ verticalAlign: "bottom" }}>{l}{(sub ? IVA_COL_S : IVA_COL_G)[k] && <div style={{ marginTop: 3 }}><Iva k={(sub ? IVA_COL_S : IVA_COL_G)[k]} /></div>}</th>)}</tr></thead>
               <tbody>
                 {lista.map((x) => (
-                  <tr key={x.r.id_reservation} style={{ cursor: "default" }}>
+                  <tr key={x.r.id_reservation} style={{ cursor: "pointer" }} onClick={() => setAperta(x.r)} title="Apri la prenotazione">
                     {VIS.map(([k]) => <td key={k} className={NUMERICHE.has(k) ? "num" : ""} style={k === "resta" ? { fontWeight: 600, color: x.v.resta < 0 ? "var(--err)" : undefined } : undefined}>
                       {k === "costoPul" && x.c.personale ? <span className="pill">personale</span> : k === "costoPul" && x.v.costoPul == null ? <span className="pill warn">manca</span> : fmt(k, x.v[k])}{k === "arrivo" && x.parz && <div className="muted" style={{ fontSize: 11 }}>{x.parz}</div>}</td>)}
                   </tr>
