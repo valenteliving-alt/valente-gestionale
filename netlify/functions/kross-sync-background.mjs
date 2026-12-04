@@ -1,7 +1,7 @@
 // netlify/functions/kross-sync-background.mjs
 // Sincronizza Kross → Supabase usando le API v5 (niente scraping, niente 2FA).
 //
-// Scrive su: kross_appartamenti, kross_prenotazioni, kross_addebiti, kross_documenti.
+// Scrive su: kross_appartamenti, kross_prenotazioni, kross_addebiti, kross_documenti, kross_documenti_righe.
 // Funzione "background": Netlify le concede fino a 15 minuti, il tempo che serve
 // per rispettare il limite di 8 chiamate al minuto senza correre.
 // NON e schedulata direttamente: la schedulazione sta in kross-sync-cron,
@@ -11,6 +11,7 @@
 //   /.netlify/functions/kross-sync-background            → incrementale (solo cio che e cambiato)
 //   /.netlify/functions/kross-sync-background?full=1     → ricarica completa dal 2025
 //   /.netlify/functions/kross-sync-background?dal=2026   → ricarica completa da un anno preciso
+//   /.netlify/functions/kross-sync-background?documenti=2026 → solo documenti fiscali (con righe) di un anno
 //
 // Girando in background la risposta HTTP e sempre 202: l'esito finisce in
 // kross_stato.ultimo_esito e nei log della funzione.
@@ -221,11 +222,39 @@ async function sincronizzaAppartamenti(log) {
 }
 
 // ─────────────────── documenti ───────────────────
+// Con with_elements Kross restituisce anche le righe di ogni documento: servono
+// per sapere quanto e stato fatturato di pulizie (gestioni, prenotazioni passate).
 async function sincronizzaDocumenti(dal, al, log) {
-  const j = await K.chiamaConAttesa("/documents/get-list", { date_from: dal, date_to: al, limit: 1000 });
-  const righe = (j.data || []).map(mappaDocumento).filter((d) => d.id_document);
+  const docs = [];
+  let off = 0;
+  while (true) {
+    const j = await K.chiamaConAttesa("/documents/get-list", {
+      date_from: dal, date_to: al, with_elements: true, limit: PAGINA, offset: off,
+    });
+    const d = j.data || [];
+    docs.push(...d);
+    if (d.length < PAGINA) break;
+    off += PAGINA;
+  }
+  const righe = docs.map(mappaDocumento).filter((d) => d.id_document);
   if (righe.length) await K.upsert("kross_documenti", righe, "id_document");
-  log(`Documenti ${dal} → ${al}: ${righe.length}`);
+  const elementi = [];
+  for (const d of docs) {
+    for (const e of d.elements || []) {
+      if (!e.id_document_element) continue;
+      elementi.push({
+        id_document_element: e.id_document_element,
+        id_document: e.id_document || d.id_document,
+        descrizione: e.description || null,
+        importo: num(e.amount),
+        quantita: num(e.qta),
+        iva_pct: num(e.vat_percent),
+        sincronizzato_il: new Date().toISOString(),
+      });
+    }
+  }
+  if (elementi.length) await K.upsert("kross_documenti_righe", elementi, "id_document_element");
+  log(`Documenti ${dal} → ${al}: ${righe.length} (${elementi.length} righe)`);
   return righe.length;
 }
 
@@ -300,6 +329,15 @@ export const handler = async (event) => {
   try {
     if (!K.SERVICE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY non configurata");
     if (!process.env.KROSS_API_KEY) throw new Error("Credenziali API Kross non configurate su Netlify");
+
+    // Solo documenti (con righe) di un anno: ?documenti=2026
+    if (qs.documenti) {
+      const a = parseInt(qs.documenti, 10);
+      const n = await sincronizzaDocumenti(`${a}-01-01`, `${a}-12-31`, log);
+      const esito = `Solo documenti ${a}: ${n}.`;
+      await K.statoScrivi({ ultimo_sync: new Date().toISOString(), ultimo_esito: esito });
+      return { statusCode: 200, body: JSON.stringify({ ok: true, esito, log: righeLog }) };
+    }
 
     let totale = 0;
     await sincronizzaAppartamenti(log);
