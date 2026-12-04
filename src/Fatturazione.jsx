@@ -241,6 +241,17 @@ const SiNo = ({ v, onChange, si = "Sì", no = "No" }) => (
 /* Quanto resta a Valente su UNA prenotazione (IVA esclusa), prima dei costi fissi del mese.
    Gestione: provvigione + pulizie pagate dall'ospite (se restano a noi) − costo pulizia − agente − % PM.
    Sublocazione: incasso senza IVA − commissione OTA − costo pulizia − % PM. */
+/* % del property manager valida alla data della prenotazione (arrivo, o mese di rendiconto).
+   comp.periodi = [{dal, al, pct}] ; fuori dai periodi vale comp.pct_provvigione. */
+function pctPmAllaData(comp, r) {
+  if (!comp) return 0;
+  const d = (r?.arrivo || (r?.mese_rendiconto ? `${r.mese_rendiconto}-01` : "") || "").slice(0, 10);
+  const per = Array.isArray(comp.periodi) ? comp.periodi : [];
+  const hit = d && per.find((x) => (!x.dal || x.dal <= d) && (!x.al || x.al >= d));
+  if (hit && hit.pct != null) return Number(hit.pct) || 0;
+  return Number(comp.pct_provvigione) || 0;
+}
+
 function contoPrenotazione(r, a, costoPulizia, ivaSub = 10, pctPmGenerale = 0) {
   const sub = r.tipo_gestione === "sublocazione";
   const reg = a?.regola || {};
@@ -286,7 +297,7 @@ function useBasi() {
   }, [caricaPulizie]);
   const conto = useCallback((r) => {
     const a = (ana || {})[r.id_room_type];
-    const pmGen = Number(cfg.comp[String(a?.prop?.gestore_interno || "").trim().toLowerCase()]?.pct_provvigione) || 0;
+    const pmGen = pctPmAllaData(cfg.comp[String(a?.prop?.gestore_interno || "").trim().toLowerCase()], r);
     return contoPrenotazione(r, a, pul[r.id_reservation], cfg.ivaSub, pmGen);
   }, [ana, pul, cfg]);
   return { ana: ana || {}, pronto: !!ana, pul, caricaPulizie, conto };
@@ -1901,7 +1912,7 @@ function calcolaMargini(eco, periodo) {
     const proprietario = sub ? 0 : mie.reduce((s, p) => s + (Number(p.quota_proprietario_lorda) || 0), 0);
     const pm = pmDi(a), c = comp[pm.toLowerCase()];
     const pmGen = c?.pct_provvigione != null ? Number(c.pct_provvigione) : 0;
-    const conti = mie.map((p) => contoPrenotazione({ ...p, tipo_gestione: sub ? "sublocazione" : "gestione" }, a, undefined, ivaSub, pmGen));
+    const conti = mie.map((p) => contoPrenotazione({ ...p, tipo_gestione: sub ? "sublocazione" : "gestione" }, a, undefined, ivaSub, pctPmAllaData(c, p)));
     const ricavo = conti.reduce((x, k) => x + k.ricavo, 0);
     const pmPct = a.regola?.pm_pct != null ? Number(a.regola.pm_pct) : pmGen;
     const pmFisso = c?.fisso_mensile ? (Number(c.fisso_mensile) / (seguiti[pm.toLowerCase()] || 1)) * mesi.length : 0;
@@ -2586,18 +2597,36 @@ function RigaCompenso({ persona, c, n, salva }) {
   const [f, setF] = useState(c?.fisso_mensile ?? "");
   const [p, setP] = useState(c?.pct_provvigione ?? "");
   const [nota, setNota] = useState(c?.note ?? "");
+  const [per, setPer] = useState(() => (c?.periodi || []).map((x) => ({ dal: x.dal || "", al: x.al || "", pct: x.pct ?? "" })));
   const [ok, setOk] = useState(null);
-  const cambiato = String(f) !== String(c?.fisso_mensile ?? "") || String(p) !== String(c?.pct_provvigione ?? "") || nota !== (c?.note ?? "");
+  const pulisci = (l) => l.filter((x) => x.pct !== "" && x.pct != null).map((x) => ({ dal: x.dal || null, al: x.al || null, pct: Number(x.pct) }));
+  const cambiato = String(f) !== String(c?.fisso_mensile ?? "") || String(p) !== String(c?.pct_provvigione ?? "") || nota !== (c?.note ?? "")
+    || JSON.stringify(pulisci(per)) !== JSON.stringify(c?.periodi || []);
+  const setRiga = (i, k, v) => { setPer(per.map((x, n) => (n === i ? { ...x, [k]: v } : x))); setOk(null); };
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "minmax(180px,1.2fr) 150px 150px minmax(180px,2fr) auto", gap: 12, alignItems: "end", padding: "14px 22px", borderTop: "1px solid var(--line2)" }}>
-      <div><div style={{ fontWeight: 500 }}>{persona}</div><div className="muted">{n} appartamenti</div></div>
-      <Campo l="Fisso al mese (€)"><input type="number" step="0.01" value={f} onChange={(e) => { setF(e.target.value); setOk(null); }} placeholder="nessuno" /></Campo>
-      <Campo l="% sul ricavo"><input type="number" step="0.01" value={p} onChange={(e) => { setP(e.target.value); setOk(null); }} placeholder="nessuna" /></Campo>
-      <Campo l="Note"><input value={nota} onChange={(e) => { setNota(e.target.value); setOk(null); }} /></Campo>
-      <button className="btn" disabled={!cambiato} style={{ minWidth: 90, justifyContent: "center" }}
-        onClick={async () => setOk(await salva(persona, { fisso_mensile: f === "" ? null : Number(f), pct_provvigione: p === "" ? null : Number(p), note: nota || null }))}>
-        {ok === true ? <><Ico n="check" s={14} />Salvato</> : ok === false ? "Errore" : "Salva"}
-      </button>
+    <div style={{ padding: "14px 22px", borderTop: "1px solid var(--line2)" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(180px,1.2fr) 150px 170px minmax(180px,2fr) auto", gap: 12, alignItems: "end" }}>
+        <div><div style={{ fontWeight: 500 }}>{persona}</div><div className="muted">{n} appartamenti</div></div>
+        <Campo l="Fisso al mese (€)"><input type="number" step="0.01" value={f} onChange={(e) => { setF(e.target.value); setOk(null); }} placeholder="nessuno" /></Campo>
+        <Campo l="% sulla nostra provvigione"><input type="number" step="0.01" value={p} onChange={(e) => { setP(e.target.value); setOk(null); }} placeholder="nessuna" /></Campo>
+        <Campo l="Note"><input value={nota} onChange={(e) => { setNota(e.target.value); setOk(null); }} /></Campo>
+        <button className="btn" disabled={!cambiato} style={{ minWidth: 90, justifyContent: "center" }}
+          onClick={async () => setOk(await salva(persona, { fisso_mensile: f === "" ? null : Number(f), pct_provvigione: p === "" ? null : Number(p), note: nota || null, periodi: pulisci(per) }))}>
+          {ok === true ? <><Ico n="check" s={14} />Salvato</> : ok === false ? "Errore" : "Salva"}
+        </button>
+      </div>
+      <div style={{ marginTop: 10 }}>
+        <div className="muted" style={{ fontSize: 12.5, marginBottom: 6 }}>% diverse per periodo (conta la data di arrivo della prenotazione; fuori dai periodi vale la % qui sopra)</div>
+        {per.map((x, i) => (
+          <div key={i} style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 6, flexWrap: "wrap" }}>
+            <span className="muted">dal</span><input type="date" value={x.dal} onChange={(e) => setRiga(i, "dal", e.target.value)} style={{ width: 150 }} />
+            <span className="muted">al</span><input type="date" value={x.al} onChange={(e) => setRiga(i, "al", e.target.value)} style={{ width: 150 }} />
+            <input type="number" step="0.01" value={x.pct} onChange={(e) => setRiga(i, "pct", e.target.value)} style={{ width: 90 }} placeholder="%" /><span className="muted">%</span>
+            <button className="btn btn-xs" onClick={() => { setPer(per.filter((_, n) => n !== i)); setOk(null); }}>Togli</button>
+          </div>
+        ))}
+        <button className="btn btn-xs" onClick={() => { setPer([...per, { dal: "", al: "", pct: "" }]); setOk(null); }}>+ Aggiungi periodo</button>
+      </div>
     </div>
   );
 }
@@ -2635,9 +2664,8 @@ function Persone({ ruolo }) {
       const mie = [...dati.app, ...dati.soloCrm].filter((a) => String(a.prop?.[campo] || "").trim().toLowerCase() === nome.toLowerCase());
       const comp = dati.compensi.find((c) => c.persona.toLowerCase() === nome.toLowerCase());
       const maturato = mie.filter((a) => a.id_room_type != null).reduce((s, a) => {
-        const pct = pm ? Number(a.regola?.pm_pct ?? comp?.pct_provvigione) || 0 : Number(a.regola?.agente_pct) || 0;
-        const prov = dati.pren.filter((p) => p.id_room_type === a.id_room_type).reduce((x, p) => x + (Number(p.valente_reale_netto ?? p.prov_netta) || 0), 0);
-        return s + prov * pct / 100;
+        const pctDi = (p) => pm ? (a.regola?.pm_pct != null ? Number(a.regola.pm_pct) : pctPmAllaData(comp, p)) : Number(a.regola?.agente_pct) || 0;
+        return s + dati.pren.filter((p) => p.id_room_type === a.id_room_type).reduce((x, p) => x + (Number(p.valente_reale_netto ?? p.prov_netta) || 0) * pctDi(p) / 100, 0);
       }, 0);
       return { nome, n: mie.length, maturato, comp, nelTeam: dati.team.some((t) => t.nome.toLowerCase() === nome.toLowerCase()) };
     }).filter((x) => x.n > 0 || x.comp);
@@ -2694,7 +2722,7 @@ function Persone({ ruolo }) {
           <div>
             <h2 style={{ fontSize: 17 }}>{sel || "—"}</h2>
             <div className="sub">{pm ? "Spunta gli appartamenti che gestisce. Sulla riga puoi mettere una % diversa solo per quell'appartamento; fisso e % generali stanno in «Costi e compensi»." : "Spunta gli appartamenti che ha portato. La quota parte dal 20% e si cambia sulla riga."}</div>
-            {pm && ag && <div className="hint">Compenso: {ag.comp?.fisso_mensile ? `${euro(ag.comp.fisso_mensile)} al mese` : "nessun fisso"} · {ag.comp?.pct_provvigione != null ? `${String(ag.comp.pct_provvigione).replace(".", ",")}% sul ricavo` : "nessuna %"}</div>}
+            {pm && ag && <div className="hint">Compenso: {ag.comp?.fisso_mensile ? `${euro(ag.comp.fisso_mensile)} al mese` : "nessun fisso"} · {ag.comp?.pct_provvigione != null ? `${String(ag.comp.pct_provvigione).replace(".", ",")}% della nostra provvigione` : "nessuna %"}{(ag.comp?.periodi || []).length ? ` · per periodo: ${ag.comp.periodi.map((x) => `${x.pct}% ${x.dal ? "dal " + x.dal.split("-").reverse().join("/") : ""}${x.al ? " fino al " + x.al.split("-").reverse().join("/") : ""}`.trim()).join(" · ")}` : ""}</div>}
             {ag && !ag.nelTeam && <div className="hint" style={{ color: "var(--warn)" }}>Questo nome non corrisponde a nessun collaboratore del CRM: conviene spostare i suoi appartamenti sul nome giusto.</div>}
           </div>
           <Cerca v={cerca} set={setCerca} ph="Cerca appartamento…" w={280} />
@@ -2776,7 +2804,7 @@ function RendicontoMensile({ modello }) {
   const proprietari = useMemo(() => [...new Set(delMese.map((r) => nomeOwn(ana[r.id_room_type]?.own)).filter(Boolean))].sort((a, b) => a.localeCompare(b, "it")), [delMese, ana]);
   const voci = useMemo(() => delMese.filter((r) => (!app || (r.nome_proprieta || r.nome_kross) === app) && (!own || nomeOwn(ana[r.id_room_type]?.own) === own)).map((r) => {
     const a = ana[r.id_room_type];
-    const pmGen = Number(cfg.comp[String(a?.prop?.gestore_interno || "").trim().toLowerCase()]?.pct_provvigione) || 0;
+    const pmGen = pctPmAllaData(cfg.comp[String(a?.prop?.gestore_interno || "").trim().toLowerCase()], r);
     const c = contoPrenotazione(r, a, undefined, cfg.ivaSub, pmGen);
     const otaTot = (Number(r.ota) || 0) + (Number(r.ota_iva) || 0);
     return {
