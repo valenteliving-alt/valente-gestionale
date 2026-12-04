@@ -710,7 +710,7 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
                   conto?.pm > 0 && [`Property manager · ${a?.prop?.gestore_interno}`, `${pct(conto.pmPct)}% del ricavo`, conto.pm, null, true],
                 ] : [
                   ["Nostra provvigione", `${pct(r.comm_pct_netta)}% netto su ${euro(r.base_importo)}`, provN, provL],
-                  conto?.pulizieNoi > 0 && ["Pulizie pagate dall'ospite", "restano a Valente", conto.pulizieNoi, pulL],
+                  conto?.pulizieNoi > 0 && [r.kross_fatt_pulizie != null ? "Pulizie fatturate" : "Pulizie pagate dall'ospite", r.kross_fatt_pulizie != null ? `dalla fattura Kross n. ${r.kross_fattura}` : "restano a Valente", conto.pulizieNoi, conto.pulizieNoi * 1.22],
                   ["Costo pulizia", conto?.aCaricoProprietario ? "la paga il proprietario" : costoPul == null ? "da inserire" : "quanto paghiamo l'impresa", costoPul ?? null, costoPul == null ? null : costoPul * 1.22, true],
                   conto?.biancheriaNoi > 0 && ["Biancheria", "a carico di Valente", conto.biancheriaNoi, conto.biancheriaNoi * 1.22, true],
                   conto?.vociValente > 0 && ["Quote fisse", "a carico di Valente", conto.vociValente, null, true],
