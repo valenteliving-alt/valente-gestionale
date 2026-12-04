@@ -342,9 +342,23 @@ function BarraSoldi({ r, c, grande }) {
     <div style={{ display: "grid", gap: 12 }}>
       {barra}
       <div style={{ display: "grid", gap: 2 }}>
+        {(() => { const nostri = ["valente", "pm", "agente"].filter((k) => Math.abs(s[k] || 0) >= 0.005); const somma3 = nostri.reduce((t, k) => t + (s[k] || 0), 0); return nostri.length > 1 && (
+          <div style={{ display: "flex", gap: 10, alignItems: "stretch", marginBottom: 4 }}>
+            <div style={{ flex: 1, borderRight: "2px solid var(--line)", borderTopRightRadius: 10, borderBottomRightRadius: 10, paddingRight: 10, display: "grid", gap: 2 }}>
+              {SOLDI.filter(([k]) => nostri.includes(k)).map(([k, t, col, iva]) => { const v = s[k] || 0; return (
+                <div key={k} className="row" style={{ alignItems: "center" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 8, color: "var(--ink2)" }}><span className="dot" style={{ background: col, width: 10, height: 10, borderRadius: 3 }} />{t}<Iva k={iva} /></span>
+                  <span style={{ fontWeight: k === "valente" ? 650 : 400, color: k === "valente" ? (v < 0 ? "var(--err)" : "#15803D") : undefined }}>{euro(v)} <span className="muted" style={{ marginLeft: 6 }}>{tot ? `${Math.round((v / tot) * 100)}%` : ""}</span></span>
+                </div>); })}
+            </div>
+            <div style={{ minWidth: 120, display: "flex", flexDirection: "column", justifyContent: "center", fontSize: 12 }}>
+              <span className="muted">Parte nostra</span><b>{euro(somma3)}</b><span className="muted" style={{ fontSize: 11 }}>provvigione e pulizie, senza IVA</span>
+            </div>
+          </div>); })()}
         {SOLDI.map(([k, t, col, iva]) => {
           const v = s[k] || 0;
           if (Math.abs(v) < 0.005) return null;
+          if (["valente", "pm", "agente"].filter((x) => Math.abs(s[x] || 0) >= 0.005).length > 1 && ["valente", "pm", "agente"].includes(k)) return null;
           return (
             <div key={k} className="row" style={{ alignItems: "center" }}>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 8, color: "var(--ink2)" }}><span className="dot" style={{ background: col, width: 10, height: 10, borderRadius: 3 }} />{t}<Iva k={iva} /></span>
@@ -708,7 +722,33 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
             const otaN = n(r.ota), otaL = otaN + n(r.ota_iva);
             const baseTxt = r.base_calcolo === "ospite_meno_ota_pulizie" ? "pagato dall'ospite − OTA con IVA − pulizia con IVA" : r.base_calcolo === "alloggio_lordo" ? "alloggio lordo" : r.base_calcolo === "lordo_ospite" ? "totale pagato dall'ospite" : "alloggio − commissione OTA con IVA";
             const costoPul = conto?.aCaricoProprietario ? null : conto?.pulizia;
+            /* La provvigione usata per i conti: dalla fattura Kross se c'è, altrimenti quella calcolata. */
+            const daFatt = !sub && r.valente_reale_netto != null;
+            const provRN = daFatt ? n(r.valente_reale_netto) : provN, provRL = daFatt ? n(r.valente_reale_lordo) : provL;
+            const provTxt = daFatt ? `dalla fattura Kross n. ${r.kross_fattura}: prima voce − commissione OTA con IVA` : `${pct(r.comm_pct_netta)}% netto su ${euro(r.base_importo)}`;
+            const quotaValProv = provRN - n(conto?.pm) - n(conto?.agente);
             return <>
+              {!sub && provRN > 0 && (
+                <div className="sec">
+                  <h2 style={{ marginBottom: 10 }}>Come si divide la nostra provvigione</h2>
+                  <div style={{ display: "flex", alignItems: "stretch", gap: 14 }}>
+                    <div style={{ minWidth: 150 }}>
+                      <div className="muted" style={{ fontSize: 12 }}>Provvigione<Iva k="senza" /></div>
+                      <div style={{ fontSize: 22, fontWeight: 700 }}>{euro(provRN)}</div>
+                      <div className="muted" style={{ fontSize: 11.5 }}>{euro(provRL)} con IVA</div>
+                      <div className="muted" style={{ fontSize: 11 }}>{daFatt ? `da fattura Kross n. ${r.kross_fattura}` : "calcolata dalla regola"}</div>
+                    </div>
+                    <div style={{ fontSize: 64, lineHeight: 1, color: "var(--line)", fontWeight: 200, display: "flex", alignItems: "center" }}>{"{"}</div>
+                    <div style={{ flex: 1, display: "grid", gap: 6, alignContent: "center" }}>
+                      {[["Valente", quotaValProv, "#16A34A"], [`Property manager · ${a?.prop?.gestore_interno || "—"}`, n(conto?.pm), "#EAB308"], [`Agente · ${a?.prop?.agente || "—"}`, n(conto?.agente), "#8B5CF6"]].filter((x, i) => i === 0 || x[1] > 0.005).map(([t, v, col]) => (
+                        <div key={t} className="row" style={{ alignItems: "center", padding: "2px 0" }}>
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><span style={{ background: col, width: 10, height: 10, borderRadius: 3, display: "inline-block" }} />{t}</span>
+                          <span><b>{euro(v)}</b> <span className="muted">{provRN ? `${Math.round((v / provRN) * 100)}%` : ""}</span></span>
+                        </div>))}
+                    </div>
+                  </div>
+                  <div className="hint">Le tre parti sommate fanno la provvigione, tutto senza IVA. Le pulizie sono un conto a parte (qui sotto).</div>
+                </div>)}
               {!sub && <T titolo="Fattura all'ospite · parte di Valente"
                 righe={[
                   ["Commissione del portale", `quella trattenuta da ${can}`, otaN, otaL],
@@ -726,13 +766,13 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
                   conto?.vociValente > 0 && ["Quote fisse", "a carico di Valente", conto.vociValente, null, true],
                   conto?.pm > 0 && [`Property manager · ${a?.prop?.gestore_interno}`, `${pct(conto.pmPct)}% del ricavo`, conto.pm, null, true],
                 ] : [
-                  ["Nostra provvigione", `${pct(r.comm_pct_netta)}% netto su ${euro(r.base_importo)}`, provN, provL],
+                  ["Nostra provvigione", provTxt, provRN, provRL],
                   conto?.pulizieNoi > 0 && [r.kross_fatt_pulizie != null ? "Pulizie fatturate" : "Pulizie pagate dall'ospite", r.kross_fatt_pulizie != null ? `dalla fattura Kross n. ${r.kross_fattura}` : "restano a Valente", conto.pulizieNoi, conto.pulizieNoi * 1.22],
                   ["Costo pulizia", conto?.aCaricoProprietario ? "la paga il proprietario" : costoPul == null ? "da inserire" : "quanto paghiamo l'impresa", costoPul ?? null, costoPul == null ? null : costoPul * 1.22, true],
                   conto?.biancheriaNoi > 0 && ["Biancheria", "a carico di Valente", conto.biancheriaNoi, conto.biancheriaNoi * 1.22, true],
                   conto?.vociValente > 0 && ["Quote fisse", "a carico di Valente", conto.vociValente, null, true],
-                  conto?.agente > 0 && [`Agente · ${a?.prop?.agente}`, `${pct(conto.agPct)}% della provvigione netta (${euro(provN)})`, conto.agente, null, true],
-                  conto?.pm > 0 && [`Property manager · ${a?.prop?.gestore_interno}`, `${pct(conto.pmPct)}% della nostra provvigione`, conto.pm, null, true],
+                  conto?.agente > 0 && [`Agente · ${a?.prop?.agente}`, `${pct(conto.agPct)}% della provvigione senza IVA (${euro(provRN)})`, conto.agente, null, true],
+                  conto?.pm > 0 && [`Property manager · ${a?.prop?.gestore_interno}`, `${pct(conto.pmPct)}% della provvigione senza IVA (${euro(provRN)})`, conto.pm, null, true],
                 ]}
                 tot={["Resta a Valente", n(conto?.resta), null, true]}
                 nota="Il margine si conta senza IVA. Prima dei costi fissi del mese (affitto, bollette, gestionale, fisso dei PM): quelli sono nei Margini." />
