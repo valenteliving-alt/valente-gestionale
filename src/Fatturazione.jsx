@@ -2773,14 +2773,14 @@ function Persone({ ruolo }) {
 
 const COLONNE_G = [
   ["arrivo", "Arrivo"], ["ospite", "Ospite"], ["canale", "Canale"], ["notti", "Notti"],
-  ["pernottamenti", "Pernottamenti"], ["pulizieOspite", "Pulizie ospite"], ["ota", "Comm. OTA + IVA"], ["costoPul", "Costo pulizia (+IVA)"],
+  ["pernottamenti", "Pernottamenti"], ["pulizieOspite", "Pulizie ospite"], ["ota", "Comm. OTA + IVA"], ["costoPul", "Costo ditta pulizie"],
   ["base", "Base di calcolo"], ["percValente", "% Valente (IVA incl.)"], ["proprietario", "Totale proprietario"], ["imposta", "Imposta trattenuta"],
-  ["netto", "Netto proprietario"], ["agente", "Agente"], ["pm", "PM %"], ["resta", "Resta a Valente"],
+  ["netto", "Netto proprietario"], ["agente", "Agente"], ["pm", "Property manager"], ["resta", "Resta a Valente"],
 ];
 const COLONNE_S = [
   ["arrivo", "Arrivo"], ["ospite", "Ospite"], ["canale", "Canale"], ["notti", "Notti"],
   ["pernottamenti", "Pernottamenti"], ["pulizieOspite", "Pulizie ospite"], ["totale", "Totale ospite"], ["ota", "Comm. OTA + IVA"],
-  ["ricavo", "Ricavo (senza IVA, − OTA)"], ["costoPul", "Costo pulizia"], ["pm", "PM %"], ["resta", "Resta a Valente"],
+  ["ricavo", "Ricavo (senza IVA, − OTA)"], ["costoPul", "Costo pulizia"], ["pm", "Property manager"], ["resta", "Resta a Valente"],
 ];
 const NUMERICHE = new Set(["notti", "pernottamenti", "pulizieOspite", "ota", "costoPul", "base", "percValente", "proprietario", "imposta", "netto", "agente", "pm", "resta", "totale", "ricavo"]);
 
@@ -2863,7 +2863,7 @@ function RendicontoMensile({ modello }) {
   const COL = sub ? COLONNE_S : COLONNE_G;
   // A video; nell'Excel ci sono tutte. Per il proprietario si tolgono le colonne interne di Valente.
   const INTERNE = ["agente", "pm", "resta", "costoPul", "ricavo"];
-  const VIS = COL.filter(([k]) => !["agente", "pm", "canale"].includes(k) && !(own && INTERNE.includes(k)));
+  const VIS = COL.filter(([k]) => !["canale"].includes(k) && !(own && INTERNE.includes(k)));
   const somma = (lista, k) => lista.reduce((t, x) => t + (Number(x.v[k]) || 0), 0);
   const fmt = (k, v) => (v == null ? "—" : !NUMERICHE.has(k) ? v : k === "notti" ? v : euro(v));
   const mancano = voci.filter((x) => x.c.pulizia == null && !x.c.personale && !(x.r.base_meno_pulizie && !sub)).length;
