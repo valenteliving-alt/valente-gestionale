@@ -3237,6 +3237,21 @@ function FattureRicevute() {
   const [cerca, setCerca] = useState("");
   const [mese, setMese] = useState("");
   const [soloDaPagare, setSoloDaPagare] = useState(false);
+  const [usc, setUsc] = useState([]);
+  useEffect(() => { leggiTutto("fin_movimenti", "?select=id,eseguito,importo,descrizione,controparte&direzione=eq.Outgoing").then(setUsc); }, []);
+  /* Pagata: segnata su Fatture in Cloud, oppure un'uscita Finom che cita il numero della fattura
+     (stesso fornitore) o con lo stesso importo verso lo stesso fornitore nei 150 giorni dopo. */
+  const norm = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const parola = (f) => norm(String(f || "").split(/[\s,.]+/).find((w) => w.length > 3) || f);
+  const pagamento = useCallback((x) => {
+    const forn = parola(x.fornitore), num = String(x.numero || "").trim();
+    const cand = usc.filter((m) => norm(m.controparte).includes(forn) || (forn && norm(m.descrizione).includes(forn)));
+    const perNumero = num ? cand.find((m) => new RegExp(`(^|[^0-9a-z])${num.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}([^0-9a-z]|$)`, "i").test(String(m.descrizione || ""))) : null;
+    if (perNumero) return perNumero;
+    const d0 = x.data || "0000"; const d1 = x.data ? new Date(new Date(x.data).getTime() + 150 * 864e5).toISOString().slice(0, 10) : "9999";
+    return cand.find((m) => Math.abs(Number(m.importo) - Number(x.totale)) < 0.02 && String(m.eseguito).slice(0, 10) >= d0 && String(m.eseguito).slice(0, 10) <= d1) || null;
+  }, [usc]);
+  const pagataDi = useCallback((x) => (x.pagata ? { da: "Fatture in Cloud" } : pagamento(x)), [pagamento]);
   const carica = useCallback(async () => setRighe(await leggiTutto("fat_fatture_ricevute", "?select=*&order=data.desc")), []);
   const sincronizza = useCallback(async () => {
     setStato("Scarico da Fatture in Cloud…");
@@ -3257,13 +3272,13 @@ function FattureRicevute() {
     if (!ultimo || Date.now() - new Date(ultimo).getTime() > 6 * 3600e3) sincronizza();
   })(); }, [sincronizza]);
   const apri = async (id) => { const w = window.open("", "_blank"); const j = await chiamaFic({ azione: "allegato", fic_id: id }); if (j.ok && j.url) w.location = j.url; else { w.close(); setStato("PDF non disponibile per questa fattura."); } };
-  const filtrate = useMemo(() => (righe || []).filter((x) => (!mese || String(x.data || "").startsWith(mese)) && (!soloDaPagare || x.pagata === false)
-    && (!cerca || `${x.fornitore} ${x.numero} ${x.descrizione} ${x.piva}`.toLowerCase().includes(cerca.toLowerCase()))), [righe, mese, soloDaPagare, cerca]);
+  const filtrate = useMemo(() => (righe || []).filter((x) => (!mese || String(x.data || "").startsWith(mese)) && (!soloDaPagare || !pagataDi(x))
+    && (!cerca || `${x.fornitore} ${x.numero} ${x.descrizione} ${x.piva}`.toLowerCase().includes(cerca.toLowerCase()))), [righe, mese, soloDaPagare, cerca, pagataDi]);
   const mesi = useMemo(() => [...new Set((righe || []).map((x) => String(x.data || "").slice(0, 7)).filter(Boolean))].sort().reverse(), [righe]);
   const tot = (k) => filtrate.reduce((t, x) => t + (Number(x[k]) || 0), 0);
   const esporta = async () => {
     const XLSX = await import("xlsx");
-    const ws = XLSX.utils.json_to_sheet(filtrate.map((x) => ({ Data: x.data, Numero: x.numero, Fornitore: x.fornitore, "P.IVA": x.piva, Descrizione: x.descrizione, Imponibile: Number(x.imponibile) || 0, IVA: Number(x.iva) || 0, Totale: Number(x.totale) || 0, Scadenza: x.scadenza, Pagata: x.pagata ? "sì" : "no", Elettronica: x.elettronica ? "sì" : "no" })));
+    const ws = XLSX.utils.json_to_sheet(filtrate.map((x) => ({ Data: x.data, Numero: x.numero, Fornitore: x.fornitore, "P.IVA": x.piva, Descrizione: x.descrizione, Imponibile: Number(x.imponibile) || 0, IVA: Number(x.iva) || 0, Totale: Number(x.totale) || 0, Scadenza: x.scadenza, Pagata: pagataDi(x) ? "sì" : "no", Elettronica: x.elettronica ? "sì" : "no" })));
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Fatture ricevute"); XLSX.writeFile(wb, `Fatture ricevute${mese ? " " + mese : ""}.xlsx`);
   };
   if (!righe) return <Vuoto t="Carico le fatture ricevute…" />;
@@ -3274,13 +3289,13 @@ function FattureRicevute() {
         <Kpi t="Fatture" v={String(filtrate.length)} n={mese ? meseEsteso(mese) : "tutte"} />
         <Kpi t="Imponibile" v={euro(tot("imponibile"))} n={`IVA ${euro(tot("iva"))}`} />
         <Kpi t="Totale" v={euro(tot("totale"))} />
-        <Kpi t="Da pagare" v={euro(filtrate.filter((x) => x.pagata === false).reduce((t, x) => t + (Number(x.totale) || 0), 0))} tono="warn"
-          n={`${filtrate.filter((x) => x.pagata === false && x.scadenza && x.scadenza < oggi).length} scadute`} />
+        <Kpi t="Senza pagamento trovato" v={euro(filtrate.filter((x) => !pagataDi(x)).reduce((t, x) => t + (Number(x.totale) || 0), 0))} tono="warn"
+          n={`${filtrate.filter((x) => !pagataDi(x)).length} fatture · ${filtrate.filter((x) => !pagataDi(x) && x.scadenza && x.scadenza < oggi).length} scadute`} />
       </div>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
         <Cerca v={cerca} set={setCerca} ph="Cerca fornitore, numero, descrizione…" w={300} />
         <select value={mese} onChange={(e) => setMese(e.target.value)} style={{ width: 180 }}><option value="">Tutti i mesi</option>{mesi.map((m) => <option key={m} value={m}>{meseEsteso(m)}</option>)}</select>
-        <label style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={soloDaPagare} onChange={(e) => setSoloDaPagare(e.target.checked)} />solo da pagare</label>
+        <label style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={soloDaPagare} onChange={(e) => setSoloDaPagare(e.target.checked)} />solo senza pagamento</label>
         <span className="muted">{stato}</span>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
           <button className="btn" onClick={sincronizza}>Aggiorna da Fatture in Cloud</button>
@@ -3297,7 +3312,7 @@ function FattureRicevute() {
               <td>{x.numero || "—"}</td>
               <td className="num">{euro(x.imponibile)}</td><td className="num">{euro(x.iva)}</td><td className="num" style={{ fontWeight: 600 }}>{euro(x.totale)}</td>
               <td>{x.scadenza ? dataIt(x.scadenza) : "—"}</td>
-              <td>{x.pagata ? <span className="pill ok">pagata</span> : x.scadenza && x.scadenza < oggi ? <span className="pill warn">scaduta</span> : <span className="pill">da pagare</span>}</td>
+              <td>{(() => { const p = pagataDi(x); return p ? <span className="pill ok" title={p.descrizione || ""}>pagata{p.eseguito ? ` · ${dataBreve(String(p.eseguito).slice(0, 10))}` : ""}</span> : x.scadenza && x.scadenza < oggi ? <span className="pill warn">scaduta</span> : <span className="pill">da pagare</span>; })()}</td>
               <td><button className="btn btn-xs" onClick={() => apri(x.fic_id)}>PDF</button></td>
             </tr>))}</tbody>
         </table>
