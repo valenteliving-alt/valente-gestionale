@@ -3809,6 +3809,143 @@ function Andamento() {
   );
 }
 
+/* ───────────── Fatturato: fatture elettroniche emesse (Finom gen-feb 2026 + Kross) e confronto con le prenotazioni ─────────────
+   Viste v_fat_fatture_emesse e v_fat_prenotato_fatturato. Fatturato = imponibile delle fatture vere, note di credito già sottratte.
+   Nelle gestioni la fattura all'ospite comprende commissione OTA + pulizie + provvigione, quindi è più del guadagno di Valente. */
+const COL_FATT = { sublocazione: "#0F766E", gestione: "#4F46E5", "non collegata": "#CBD5E1" };
+const ESITI_FATT = { "a posto": ["a posto", "ok"], "importo diverso": ["importo diverso", "warn"], "manca il documento": ["nessuna fattura", "err"], "piu di una fattura": ["più di una fattura", "warn"], "con nota di credito": ["con nota di credito", ""], "solo ricevuta o proforma": ["solo ricevuta/proforma", "err"] };
+function GraficoFatturato({ mesi }) {
+  const [hover, setHover] = useState(null);
+  const max = Math.max(1, ...mesi.map((m) => m.tot));
+  const W = 640, H = 200, pad = 22, bw = (W - pad * 2) / Math.max(1, mesi.length);
+  const h = mesi.find((m) => m.m === hover);
+  return (
+    <div style={{ position: "relative" }}>
+      <svg viewBox={`0 0 ${W} ${H + 24}`} style={{ width: "100%", height: "auto", display: "block" }} role="img" aria-label="Imponibile fatturato per mese">
+        <line x1={pad} x2={W - pad} y1={H} y2={H} stroke="#E5E7EB" />
+        {mesi.map((d, i) => {
+          const x = pad + i * bw + bw * 0.18, w = bw * 0.64;
+          let y = H;
+          return (
+            <g key={d.m} onMouseEnter={() => setHover(d.m)} onMouseLeave={() => setHover(null)} onClick={() => setHover(hover === d.m ? null : d.m)}>
+              <rect x={pad + i * bw} y={0} width={bw} height={H} fill="transparent" />
+              {["sublocazione", "gestione", "non collegata"].map((k) => {
+                const v = Math.max(0, d[k] || 0), hh = (v / max) * (H - 26); y -= hh;
+                return hh > 0 ? <rect key={k} x={x} y={y} width={w} height={hh} fill={COL_FATT[k]} /> : null;
+              })}
+              {d.tot > 0 && <text x={x + w / 2} y={H - (d.tot / max) * (H - 26) - 6} textAnchor="middle" fontSize="10" fill="#64748B">{Math.round(d.tot / 100) / 10}k</text>}
+              <text x={x + w / 2} y={H + 16} textAnchor="middle" fontSize="11" fill="#94A3B8">{MESI_BREVI[Number(d.m.slice(5)) - 1]}</text>
+            </g>
+          );
+        })}
+      </svg>
+      {h && <div className="card" style={{ position: "absolute", top: 4, right: 4, padding: "8px 12px", fontSize: 12, boxShadow: "0 6px 20px rgba(15,23,42,.12)", pointerEvents: "none" }}>
+        <div style={{ fontWeight: 600 }}>{meseEsteso(h.m)} · {euro(h.tot)}</div>
+        <div>Sublocazioni: {euro(h.sublocazione)}</div><div>Gestioni: {euro(h.gestione)}</div>
+        {h["non collegata"] ? <div>Non collegate: {euro(h["non collegata"])}</div> : null}
+        <div className="muted">{h.n} fatture</div>
+      </div>}
+    </div>
+  );
+}
+function Fatturato() {
+  const [fatt, setFatt] = useState(null);
+  const [conf, setConf] = useState(null);
+  const [anno, setAnno] = useState(String(new Date().getFullYear()));
+  const [vista, setVista] = useState("ospiti");   // ospiti | confronto | dafare | tutte
+  const [cerca, setCerca] = useState("");
+  const [soloDiff, setSoloDiff] = useState(false);
+  const [limite, setLimite] = useState(200);
+  useEffect(() => {
+    leggiTutto("v_fat_fatture_emesse", "?select=*&order=data.desc").then(setFatt);
+    leggiTutto("v_fat_prenotato_fatturato", "?select=*&order=partenza.desc").then(setConf);
+  }, []);
+  const anni = useMemo(() => [...new Set((fatt || []).map((f) => String(f.data).slice(0, 4)))].sort().reverse(), [fatt]);
+  const d = useMemo(() => {
+    if (!fatt || !conf) return null;
+    const n = (x) => Number(x) || 0;
+    const F = fatt.filter((f) => String(f.data).startsWith(anno));
+    const C = conf.filter((c) => String(c.partenza).startsWith(anno));
+    const t = { imp: 0, iva: 0, tot: 0, nf: 0, sub: 0, ges: 0 };
+    F.forEach((f) => { t.imp += n(f.imponibile); t.iva += n(f.iva); t.tot += n(f.totale); if (f.tipo === "Fattura") t.nf++; if (f.modello === "sublocazione") t.sub += n(f.imponibile); else if (f.modello === "gestione") t.ges += n(f.imponibile); });
+    const pm = {};
+    F.forEach((f) => { const m = String(f.data).slice(0, 7); const x = pm[m] = pm[m] || { m, sublocazione: 0, gestione: 0, "non collegata": 0, tot: 0, n: 0 }; const k = COL_FATT[f.modello] ? f.modello : "non collegata"; x[k] += n(f.imponibile); x.tot += n(f.imponibile); if (f.tipo === "Fattura") x.n++; });
+    const mesi = Array.from({ length: 12 }, (_, i) => `${anno}-${String(i + 1).padStart(2, "0")}`).map((m) => pm[m] || { m, sublocazione: 0, gestione: 0, "non collegata": 0, tot: 0, n: 0 });
+    const ultimo = mesi.reduce((u, x, i) => (x.tot ? i : u), 0);
+    const po = {};
+    F.forEach((f) => { const k = String(f.cliente || "—").trim(); const x = po[k] = po[k] || { ospite: k, app: new Set(), mod: new Set(), n: 0, imp: 0, tot: 0, ultima: "" }; if (f.appartamento) x.app.add(f.appartamento); x.mod.add(f.modello); if (f.tipo === "Fattura") x.n++; x.imp += n(f.imponibile); x.tot += n(f.totale); if (f.data > x.ultima) x.ultima = f.data; });
+    const ospiti = Object.values(po).map((x) => ({ ...x, app: [...x.app].join(", "), mod: [...x.mod].join(", ") })).sort((a, b) => b.imp - a.imp);
+    const c = { n: C.length, pren: 0, att: 0, fatt: 0, diff: 0, nd: 0, daN: 0, daS: 0 };
+    C.forEach((r) => { c.pren += n(r.importo_prenotazione); c.att += n(r.atteso_fattura); c.fatt += n(r.fatturato); c.diff += n(r.differenza); if (Math.abs(n(r.differenza)) > 1) c.nd++; if (["manca il documento", "solo ricevuta o proforma"].includes(r.esito)) { c.daN++; c.daS += n(r.atteso_fattura); } });
+    return { t, mesi: mesi.slice(0, Math.max(ultimo + 1, 1)), ospiti, C, c, F, top: mesi.reduce((a, b) => (b.tot > a.tot ? b : a), mesi[0]) };
+  }, [fatt, conf, anno]);
+  if (!d) return <Vuoto t="Carico le fatture emesse…" />;
+  const q = cerca.trim().toLowerCase();
+  const filtra = (arr, testo) => (q ? arr.filter((x) => testo(x).toLowerCase().includes(q)) : arr);
+  let righeConf = filtra(d.C, (r) => `${r.ospite} ${r.appartamento} ${r.cod_reservation}`);
+  if (vista === "dafare") righeConf = righeConf.filter((r) => ["manca il documento", "solo ricevuta o proforma"].includes(r.esito));
+  if (vista === "confronto" && soloDiff) righeConf = righeConf.filter((r) => Math.abs(Number(r.differenza)) > 1).sort((a, b) => Math.abs(b.differenza) - Math.abs(a.differenza));
+  const Pill = ({ e }) => { const x = ESITI_FATT[e] || [e, ""]; return <span className={"pill " + x[1]}>{x[0]}</span>; };
+  return (
+    <div style={{ display: "grid", gap: 16 }}>
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        <select value={anno} onChange={(e) => setAnno(e.target.value)} style={{ width: 110 }}>{anni.map((a) => <option key={a} value={a}>{a}</option>)}</select>
+        <span className="muted">Fatture elettroniche emesse: Finom a gennaio-febbraio 2026, Kross dal 23 febbraio. Note di credito già sottratte. Mese = data della fattura.</span>
+      </div>
+      <div className="kpis">
+        <Kpi t="Fatturato (imponibile)" iva="senza" v={euro(d.t.imp)} n={`${d.t.nf} fatture · mese migliore ${meseEsteso(d.top.m).toLowerCase()}`} />
+        <Kpi t="Totale fatture" iva="con" v={euro(d.t.tot)} n={`IVA ${euro(d.t.iva)}`} />
+        <Kpi t="Sublocazioni" iva="senza" v={euro(d.t.sub)} n="tutto il soggiorno fatturato da noi" />
+        <Kpi t="Gestioni" iva="senza" v={euro(d.t.ges)} n="commissione OTA + pulizie + provvigione" />
+        <Kpi t="Da fatturare (stima)" iva="con" v={euro(d.c.daS)} tono={d.c.daN ? "warn" : "ok"} n={`${d.c.daN} soggiorni conclusi senza fattura`} />
+      </div>
+      <div className="card" style={{ padding: 18 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+          <h2>Fatturato mese per mese · {anno}</h2>
+          <div className="muted" style={{ display: "flex", gap: 12 }}>{[["sublocazione", "Sublocazioni"], ["gestione", "Gestioni"], ["non collegata", "Non collegate"]].map(([k, t]) => <span key={k}><span className="dot" style={{ background: COL_FATT[k], marginRight: 5 }} />{t}</span>)}</div>
+        </div>
+        <GraficoFatturato mesi={d.mesi} />
+      </div>
+      <div className="note warn"><div><b>Fatturato non è guadagno.</b> Nelle gestioni la fattura all'ospite comprende anche commissioni OTA e pulizie, che passano da noi e poi escono. Il foglio con «Fatturato Gestione» conta invece solo la provvigione: per questo viene più basso. Il guadagno vero sta in Andamento.</div></div>
+      <div className="card" style={{ overflow: "hidden" }}>
+        <div className="sec" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <div className="seg">
+            {[["ospiti", "Per ospite"], ["confronto", "Prenotato e fatturato"], ["dafare", `Da fatturare (${d.c.daN})`], ["tutte", "Tutte le fatture"]].map(([k, t]) => <button key={k} className={vista === k ? "on" : ""} onClick={() => { setVista(k); setLimite(200); }}>{t}</button>)}
+          </div>
+          <Cerca v={cerca} set={setCerca} ph="Cerca ospite o appartamento" w={280} />
+          {vista === "confronto" && <label className="muted" style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={soloDiff} onChange={(e) => setSoloDiff(e.target.checked)} />solo con differenza</label>}
+        </div>
+        {vista === "confronto" && <div className="sec" style={{ paddingTop: 0 }}>
+          <div className="kpis">
+            <Kpi t="Prenotato" iva="con" v={euro(d.c.pren)} n={`${d.c.n} soggiorni conclusi · senza tassa di soggiorno`} />
+            <Kpi t="Da fatturare all'ospite" iva="con" v={euro(d.c.att)} n="gestioni: meno la quota del proprietario" />
+            <Kpi t="Fatturato all'ospite" iva="con" v={euro(d.c.fatt)} n={`differenza ${euro(d.c.diff)}`} tono={Math.abs(d.c.diff) > 1 ? "warn" : "ok"} />
+            <Kpi t="Soggiorni con differenza" v={String(d.c.nd)} n="oltre 1 €, compresi quelli senza fattura" tono={d.c.nd ? "warn" : "ok"} />
+          </div>
+        </div>}
+        <div style={{ overflowX: "auto", maxHeight: 620, overflowY: "auto" }}>
+          {vista === "ospiti" && (() => { const r = filtra(d.ospiti, (x) => `${x.ospite} ${x.app}`); return <table>
+            <thead><tr><th>Ospite / cliente</th><th>Appartamento</th><th>Modello</th><th className="num">Fatture</th><th className="num">Imponibile</th><th className="num">Totale</th><th>Ultima</th></tr></thead>
+            <tbody>{r.slice(0, limite).map((x) => <tr key={x.ospite} style={{ cursor: "default" }}><td>{x.ospite}</td><td className="muted" style={{ whiteSpace: "normal" }}>{x.app}</td><td className="muted">{x.mod}</td><td className="num">{x.n}</td><td className="num">{euro(x.imp)}</td><td className="num" style={{ fontWeight: 600 }}>{euro(x.tot)}</td><td className="muted">{dataIt(x.ultima)}</td></tr>)}</tbody>
+          </table>; })()}
+          {(vista === "confronto" || vista === "dafare") && <table>
+            <thead><tr><th>Ospite</th><th>Appartamento</th><th>Partenza</th><th className="num">Prenotato</th><th className="num">Da fatturare</th><th className="num">Fatturato</th><th className="num">Differenza</th><th>Situazione</th></tr></thead>
+            <tbody>{righeConf.slice(0, limite).map((r) => { const df = Number(r.differenza); return <tr key={r.id_reservation} style={{ cursor: "default" }}>
+              <td>{r.ospite || "—"}<div className="muted">{r.cod_reservation} · {r.canale}</div></td><td>{r.appartamento}<div className="muted">{r.modello}</div></td>
+              <td className="muted">{dataIt(r.partenza)}</td><td className="num">{euro(r.importo_prenotazione)}</td><td className="num">{euro(r.atteso_fattura)}</td><td className="num">{euro(r.fatturato)}</td>
+              <td className="num" style={{ fontWeight: 600, color: df < -1 ? "var(--err)" : df > 1 ? "var(--warn)" : "var(--ok)" }}>{euro(df)}</td><td><Pill e={r.esito} /></td></tr>; })}</tbody>
+          </table>}
+          {vista === "tutte" && (() => { const r = filtra(d.F, (x) => `${x.cliente} ${x.appartamento} ${x.numero}`); return <table>
+            <thead><tr><th>Data</th><th>Numero</th><th>Cliente</th><th>Appartamento</th><th>Da</th><th className="num">Imponibile</th><th className="num">IVA</th><th className="num">Totale</th></tr></thead>
+            <tbody>{r.slice(0, limite).map((x) => <tr key={x.id} style={{ cursor: "default" }}><td className="muted">{dataIt(x.data)}</td><td>{x.numero}{x.tipo !== "Fattura" && <span className="pill warn" style={{ marginLeft: 6 }}>nota di credito</span>}</td><td>{x.cliente}</td><td className="muted">{x.appartamento}<div>{x.modello}</div></td><td className="muted">{x.fonte}</td><td className="num">{euro(x.imponibile)}</td><td className="num">{euro(x.iva)}</td><td className="num" style={{ fontWeight: 600 }}>{euro(x.totale)}</td></tr>)}</tbody>
+          </table>; })()}
+        </div>
+        <div className="sec" style={{ textAlign: "center" }}><button className="btn" onClick={() => setLimite((l) => l + 300)}>Mostra altri</button></div>
+      </div>
+    </div>
+  );
+}
+
 function Panoramica({ modello, idsModello, vai }) {
   const { ana, pronto, conto, pul, caricaPulizie } = useBasi();
   const [aperta, setAperta] = useState(null);
@@ -3905,7 +4042,7 @@ const TEMI = {
   gestione: { acc: "#4F46E5", acc2: "#EEF2FF", nome: "Gestioni", desc: "Appartamenti dei proprietari · noi prendiamo la provvigione" },
   sublocazione: { acc: "#0F766E", acc2: "#E6F4F1", nome: "Sublocazioni", desc: "Appartamenti in affitto a noi · l'incasso è nostro" },
 };
-const TABS = [["panoramica", "Panoramica", "home"], ["andamento", "Andamento", "chart"], ["proprietari", "Proprietari", "user"], ["prenotazioni", "Prenotazioni", "list"], ["fatture", "Fatture", "doc"], ["rendiconto", "Rendiconto mensile", "doc"], ["margini", "Margini", "chart"], ["statistiche", "Statistiche", "list"], ["cassa", "Cassa", "euro"], ["appartamenti", "Appartamenti", "home"]];
+const TABS = [["panoramica", "Panoramica", "home"], ["andamento", "Andamento", "chart"], ["fatturato", "Fatturato", "doc"], ["proprietari", "Proprietari", "user"], ["prenotazioni", "Prenotazioni", "list"], ["fatture", "Fatture", "doc"], ["rendiconto", "Rendiconto mensile", "doc"], ["margini", "Margini", "chart"], ["statistiche", "Statistiche", "list"], ["cassa", "Cassa", "euro"], ["appartamenti", "Appartamenti", "home"]];
 const TABS_ALTRO = [["ricevute", "Fatture ricevute", "doc"], ["controlli", "Controlli", "check"], ["persone", "Persone", "user"], ["costi", "Costi", "euro"], ["impostazioni", "Impostazioni", "gear"]];
 
 export default function Fatturazione() {
@@ -3977,6 +4114,7 @@ export default function Fatturazione() {
       {tab === "controlli" && <Controlli key={modello} modello={modello} vai={vai} />}
       {tab === "appartamenti" && <Appartamenti modello={modello} apri={apri} />}
       {tab === "andamento" && <Andamento />}
+      {tab === "fatturato" && <Fatturato />}
       {tab === "ricevute" && <FattureRicevute />}
       {tab === "proprietari" && <Proprietari />}
       {tab === "margini" && <Margini modello={modello} />}
