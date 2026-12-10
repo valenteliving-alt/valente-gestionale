@@ -3240,6 +3240,7 @@ function Cassa() {
         <Kpi t="Da girare ai proprietari" v={euro(conto.daGirare)} tono="warn" n="già incassati, si pagano il 10" />
         <Kpi t="Uscite prossimi 30 giorni" v={euro(conto.uscite30)} n="proprietari, affitti, personale, fissi" />
       </div>
+      <PrevisioneCassa costi={d.costi} comp={d.comp} daGirare={conto.daGirare} />
       <div className="note info"><Ico n="warn" /><div>
         Quando arrivano i soldi: <b>Airbnb</b> il giorno dopo il check-in, <b>Booking</b> il giovedì (o venerdì) dopo il check-out, <b>dirette</b> alla prenotazione. Importi già senza commissione OTA e senza tassa di soggiorno.
         Uscite stimate: proprietari il 10 del mese dopo il check-in, affitti/personale/costi fissi il 10, compensi fissi il 5. Bollette e spese una tantum non sono contate; le prenotazioni che arriveranno in futuro non ci sono ancora.
@@ -3294,6 +3295,118 @@ function Cassa() {
 }
 
 
+
+/* Previsione della cassa libera mese per mese: parte dai saldi Finom e usa, per i mesi futuri,
+   il più alto fra prenotazioni già fatte e lo stesso mese dell'anno prima. */
+const SOGLIA_CASSA = 10000;
+const meseISO = (y, m) => { const d = new Date(y, m, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
+const meseSposta = (m, n) => { const [y, mm] = m.split("-").map(Number); return meseISO(y, mm - 1 + n); };
+const MANCANO_CASSA = [...FORSE_MANCANO.slice(0, 2), ["Rate arredi Villa Valente (Valente SRL)", "altro", /arred|rata/i]];
+
+function PrevisioneCassa({ costi, comp, daGirare }) {
+  const [d, setD] = useState(null);
+  const oggi = isoG(new Date());
+  const m0 = oggi.slice(0, 7);
+  const [mesi, setMesi] = useState(6);
+  useEffect(() => { (async () => {
+    const da = meseSposta(m0, -13) + "-01", a = meseSposta(m0, 13) + "-01";
+    const [saldi, inc, prop] = await Promise.all([
+      leggi("v_fin_saldi_ultimi", "?select=*"),
+      leggiTutto("v_fat_cassa_incassi", `?select=data_incasso,importo,tipo_gestione&data_incasso=gte.${da}&data_incasso=lt.${a}`),
+      leggiTutto("v_fat_prenotazione", `?select=arrivo,quota_proprietario_lorda&tipo_gestione=eq.gestione&arrivo=gte.${da}&arrivo=lt.${a}`),
+    ]);
+    setD({ saldi, inc, prop });
+  })(); }, [m0]);
+
+  const p = useMemo(() => {
+    if (!d) return null;
+    const conti = d.saldi.filter((s) => /gestion|sublocaz/i.test(s.nome || ""));
+    const saldo = conti.reduce((t, s) => t + Number(s.saldo || 0), 0);
+    const altri = d.saldi.filter((s) => !/gestion|sublocaz/i.test(s.nome || "") && Number(s.saldo));
+    const giornoSaldo = conti.map((s) => s.giorno).sort().pop();
+    const inc = {}, incFin = {}, q = {};
+    d.inc.forEach((r) => {
+      const m = String(r.data_incasso).slice(0, 7), k = r.tipo_gestione === "sublocazione" ? "s" : "g", v = Number(r.importo) || 0;
+      inc[m] = inc[m] || { g: 0, s: 0 }; inc[m][k] += v;
+      if (m === m0 && r.data_incasso <= oggi) incFin[k] = (incFin[k] || 0) + v;
+    });
+    d.prop.forEach((r) => { const m = String(r.arrivo).slice(0, 7); q[m] = (q[m] || 0) + (Number(r.quota_proprietario_lorda) || 0); });
+    const stimaInc = (m, k) => Math.max(inc[m]?.[k] || 0, inc[meseSposta(m, -12)]?.[k] || 0);
+    const stimaQ = (m) => (m < m0 ? q[m] || 0 : Math.max(q[m] || 0, q[meseSposta(m, -12)] || 0));
+    const stimato = (m, k) => (inc[meseSposta(m, -12)]?.[k] || 0) > (inc[m]?.[k] || 0);
+    const costiMese = (m) => {
+      const primo = m + "-01", g10 = m + "-10";
+      const c = costi.reduce((t, x) => (x.dal && x.dal > g10) || (x.al && x.al < primo) ? t : t + (Number(x.importo_mensile) || 0), 0);
+      return c + comp.reduce((t, x) => t + (Number(x.fisso_mensile) || 0), 0);
+    };
+    const giorno = Number(oggi.slice(8, 10));
+    let lorda = saldo;
+    const righe = Array.from({ length: mesi + 1 }, (_, i) => {
+      const m = meseSposta(m0, i);
+      let g = stimaInc(m, "g"), s = stimaInc(m, "s");
+      if (i === 0) { g = Math.max(0, g - (incFin.g || 0)); s = Math.max(0, s - (incFin.s || 0)); }
+      const pr = i === 0 && giorno > 10 ? 0 : stimaQ(meseSposta(m, -1));
+      const co = i === 0 && giorno > 10 ? 0 : costiMese(m);
+      lorda += g + s - pr - co;
+      const devo = stimaQ(m);
+      const libera = lorda - devo;
+      return { m, g, s, pr, co, netto: g + s - pr - co, lorda, devo, libera, stima: stimato(m, "g") || stimato(m, "s") };
+    });
+    const minimo = righe.reduce((a, r) => (r.libera < a.libera ? r : a), righe[0]);
+    const sotto = righe.filter((r) => r.libera < SOGLIA_CASSA);
+    const mancano = MANCANO_CASSA.filter(([, , re]) => !costi.some((c) => re.test(c.voce || "")));
+    return { saldo, altri, giornoSaldo, liberaOggi: saldo - daGirare, righe, minimo, sotto, mancano };
+  }, [d, costi, comp, daGirare, mesi, oggi, m0]);
+
+  if (!p) return <div className="card"><Vuoto t="Calcolo la previsione…" /></div>;
+  if (!p.giornoSaldo) return <div className="card"><Vuoto t="Mancano i saldi dei conti Finom: si caricano col giro automatico dei movimenti." /></div>;
+  const max = Math.max(...p.righe.map((r) => Math.abs(r.libera)), SOGLIA_CASSA, 1);
+  return (
+    <div className="card" style={{ overflow: "hidden" }}>
+      <div className="sec"><h2>Previsione cassa libera, mese per mese</h2>
+        <div className="sub">Parte dai saldi Finom del {dataIt(p.giornoSaldo)} (conti Gestioni e Sublocazioni). «Cassa libera» = soldi sui conti meno quelli dei proprietari non ancora girati. IVA e imposta di soggiorno stanno nei loro conti e non sono contate.</div></div>
+      <div className="kpis" style={{ padding: "0 16px" }}>
+        <Kpi t="Sui conti oggi" v={euro(p.saldo)} n="Gestioni + Sublocazioni" />
+        <Kpi t="Cassa libera oggi" v={euro(p.liberaOggi)} tono={p.liberaOggi < SOGLIA_CASSA ? "warn" : undefined} n="tolti i soldi dei proprietari" />
+        <Kpi t="Punto più basso" v={euro(p.minimo.libera)} tono={p.minimo.libera < SOGLIA_CASSA ? "warn" : undefined} n={`fine ${meseEsteso(p.minimo.m).toLowerCase()}`} />
+        <Kpi t={`Mesi sotto ${euro(SOGLIA_CASSA)}`} v={String(p.sotto.length)} tono={p.sotto.length ? "warn" : undefined} n={p.sotto.length ? p.sotto.map((r) => meseEsteso(r.m).split(" ")[0]).join(", ") : "nessuno"} />
+      </div>
+      {p.mancano.length > 0 && <div className="note warn" style={{ margin: "12px 16px" }}><Ico n="warn" /><div>
+        Nelle uscite mancano: <b>{p.mancano.map(([v]) => v).join(", ")}</b>. Finché non le inserisci nella scheda Costi la previsione è troppo ottimista.
+      </div></div>}
+      <div style={{ display: "flex", gap: 10, alignItems: "center", padding: "0 16px 10px" }}>
+        <span className="muted">Mesi:</span>
+        <select value={mesi} onChange={(e) => setMesi(Number(e.target.value))} style={{ width: 100 }}>{[3, 6, 9, 12].map((n) => <option key={n} value={n}>{n}</option>)}</select>
+      </div>
+      <div style={{ overflowX: "auto" }}>
+        <table>
+          <thead><tr><th>Mese</th><th className="num">Entrate</th><th className="num">Ai proprietari</th><th className="num">Affitti e costi</th><th className="num">Netto</th><th className="num">Cassa libera a fine mese</th><th style={{ width: "28%" }}></th></tr></thead>
+          <tbody>
+            {p.righe.map((r, i) => (
+              <tr key={r.m} style={{ cursor: "default" }}>
+                <td>{meseEsteso(r.m)}{i === 0 && <span className="muted"> · da oggi</span>}{r.stima && <span className="pill" style={{ marginLeft: 6 }} title="Entrate prese dallo stesso mese dell'anno prima">stima</span>}</td>
+                <td className="num">{euro(r.g + r.s)}</td>
+                <td className="num">{r.pr ? "−" + euro(r.pr) : "—"}</td>
+                <td className="num">{r.co ? "−" + euro(r.co) : "—"}</td>
+                <td className="num" style={{ color: r.netto < 0 ? "#B42318" : undefined }}>{euro(r.netto)}</td>
+                <td className="num" style={{ fontWeight: 700, color: r.libera < SOGLIA_CASSA ? "#B42318" : "#067647" }}>{euro(r.libera)}</td>
+                <td><div style={{ height: 10, borderRadius: 5, background: "var(--soft, #F1F5F9)", position: "relative" }}>
+                  <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${Math.max(0, r.libera) / max * 100}%`, borderRadius: 5, background: r.libera < SOGLIA_CASSA ? "#F04438" : "#12B76A" }} />
+                  <div title={`Soglia ${euro(SOGLIA_CASSA)}`} style={{ position: "absolute", left: `${SOGLIA_CASSA / max * 100}%`, top: -3, bottom: -3, width: 2, background: "#0F172A" }} />
+                </div></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="muted" style={{ fontSize: 11.5, padding: "10px 16px 14px" }}>
+        Entrate: per ogni mese il più alto fra prenotazioni già fatte e incassato nello stesso mese dell'anno prima («stima»). Proprietari: il 10 del mese dopo il check-in. Costi: quelli attivi nella scheda Costi più i compensi fissi.
+        Non sono contate: IVA da versare, F24 e imposte, bollette non inserite, spese una tantum.
+        {p.altri.length > 0 && <> Fuori dal conto: {p.altri.map((s) => `${s.nome} ${euro(s.saldo)}`).join(" · ")}.</>}
+      </div>
+    </div>
+  );
+}
 
 /* Bonifici entrati su Finom: quali sono abbinati a prenotazioni e quali no. */
 function BonificiFinom() {
