@@ -318,6 +318,38 @@ async function sincronizzaFatturazione(log) {
   }
 }
 
+// ─────────────────── incassi OTA (app Fatturazione → Cassa) ───────────────────
+// Pagamenti Airbnb per prenotazione (kross_payout) e mappa struttura Booking
+// (fin_booking_hotel: hotel_id che Booking scrive nella causale del bonifico).
+// Poi abbina i bonifici Finom alle prenotazioni (rpc fin_abbina_tutto).
+// Un errore qui non deve mai fermare la sincronizzazione principale.
+async function sincronizzaIncassiOta(log) {
+  try {
+    const oggi = new Date();
+    const g = (d) => d.toISOString().slice(0, 10);
+    const j = await K.chiamaConAttesa("/reservations/get-payouts", {
+      date_from: g(new Date(oggi.getTime() - 20 * 864e5)), date_to: g(oggi),
+    });
+    const pay = (j.data || []).filter((d) => d.id_payout).map((d) => ({
+      id_payout: d.id_payout, id_reservation: d.id_reservation || null,
+      importo: num(d.payout_amount ?? d.expected_payout_amount_accurate),
+      emesso: d.date_insert ? String(d.date_insert).slice(0, 10) : null,
+      arrivo: d.arrival || null, tipo: d.payout_type || null,
+      caricato_il: new Date().toISOString(),
+    }));
+    if (pay.length) await K.upsert("kross_payout", pay, "id_payout");
+    const mp = await K.chiamaConAttesa("/channel/get-mapping", {});
+    const bk = (mp.data || []).filter((d) => d.cod_channel === "BOOKING" && d.ota_id && String(d.ota_id).length > 3)
+      .map((d) => ({ id_room_type: Number(d.id_room_type), ota_id: String(d.ota_id), hotel_id: String(d.ota_id).slice(0, -2), aggiornato_il: new Date().toISOString() }));
+    if (bk.length) await K.upsert("fin_booking_hotel", bk, "id_room_type");
+    const r = await fetch(K.sbUrl("rpc/fin_abbina_tutto"), { method: "POST", headers: K.sbHead(), body: "{}" });
+    const esito = await r.json().catch(() => "");
+    log(`Incassi OTA: ${pay.length} pagamenti Airbnb, ${bk.length} strutture Booking, abbinati ${esito}`);
+  } catch (e) {
+    log("Incassi OTA: ATTENZIONE, non riuscito — " + String(e.message || e).slice(0, 200));
+  }
+}
+
 // ─────────────────── handler ───────────────────
 export const handler = async (event) => {
   const righeLog = [];
@@ -371,6 +403,7 @@ export const handler = async (event) => {
     }
 
     await sincronizzaFatturazione(log);
+    await sincronizzaIncassiOta(log);
 
     const esito = `${completo ? "Ricarica completa" : "Incrementale"}: ${totale} prenotazioni.`;
     await K.statoScrivi({ ultimo_sync: new Date().toISOString(), ultimo_esito: esito });

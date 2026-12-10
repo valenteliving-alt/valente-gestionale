@@ -3160,6 +3160,117 @@ const isoG = (d) => { const x = new Date(d); return `${x.getFullYear()}-${String
 const lunedi = (s) => { const d = new Date(s + "T00:00:00"); const g = (d.getDay() + 6) % 7; d.setDate(d.getDate() - g); return isoG(d); };
 const piuGiorni = (s, n) => { const d = new Date(s + "T00:00:00"); d.setDate(d.getDate() + n); return isoG(d); };
 
+/* Cassa: avvisi automatici (incassi OTA in ritardo, calo incassi e prenotato, spese anomale). */
+function AllerteCassa() {
+  const [d, setD] = useState(null);
+  const oggi = isoG(new Date());
+  useEffect(() => { (async () => {
+    const [ota, mov, pren] = await Promise.all([
+      leggiTutto("v_fin_incassi_ota", "?select=*&order=arrivo.desc"),
+      leggiTutto("fin_movimenti", `?select=eseguito,importo,direzione,tipo,controparte,descrizione&eseguito=gte.${piuGiorni(oggi, -150)}`),
+      leggiTutto("kross_prenotazioni", `?select=arrivo,totale_addebiti,tassa_soggiorno,annullata&annullata=is.false&arrivo=gte.${piuGiorni(oggi, -400)}&arrivo=lte.${piuGiorni(oggi, 60)}`),
+    ]);
+    setD({ ota, mov, pren });
+  })(); }, [oggi]);
+  const a = useMemo(() => {
+    if (!d) return null;
+    const giorno = (x) => String(x || "").slice(0, 10);
+    const tra = (x, da, al) => x > da && x <= al;
+    const somma = (l) => l.reduce((t, m) => t + (Number(m.importo) || 0), 0);
+    const ent = d.mov.filter((m) => m.direzione === "Incoming" && ["airbnb", "booking", "diretto", "stripe"].includes(m.tipo));
+    const usc = d.mov.filter((m) => m.direzione === "Outgoing" && m.tipo === "uscita");
+    const e30 = somma(ent.filter((m) => tra(giorno(m.eseguito), piuGiorni(oggi, -30), oggi)));
+    const ePrima = somma(ent.filter((m) => tra(giorno(m.eseguito), piuGiorni(oggi, -60), piuGiorni(oggi, -30))));
+    const u30l = usc.filter((m) => tra(giorno(m.eseguito), piuGiorni(oggi, -30), oggi));
+    const u30 = somma(u30l);
+    const uMedia = somma(usc.filter((m) => tra(giorno(m.eseguito), piuGiorni(oggi, -120), piuGiorni(oggi, -30)))) / 3;
+    const netto = (p) => (Number(p.totale_addebiti) || 0) - (Number(p.tassa_soggiorno) || 0);
+    const pr60 = d.pren.filter((p) => tra(p.arrivo, piuGiorni(oggi, -1), piuGiorni(oggi, 60))).reduce((t, p) => t + netto(p), 0);
+    const pr60aa = d.pren.filter((p) => tra(p.arrivo, piuGiorni(oggi, -366), piuGiorni(oggi, -305))).reduce((t, p) => t + netto(p), 0);
+    // fornitori nuovi o spese molto più alte del solito
+    const prima = usc.filter((m) => giorno(m.eseguito) <= piuGiorni(oggi, -30));
+    const chi = (m) => String(m.controparte || m.descrizione || "").trim().toLowerCase();
+    const viste = new Map(); prima.forEach((m) => { const k = chi(m); viste.set(k, Math.max(viste.get(k) || 0, Number(m.importo) || 0)); });
+    const strane = u30l.filter((m) => Number(m.importo) >= 300 && (!viste.has(chi(m)) || Number(m.importo) > viste.get(chi(m)) * 1.5))
+      .sort((x, y) => y.importo - x.importo).slice(0, 8);
+    const ritardo = d.ota.filter((x) => x.stato === "in ritardo");
+    const lista = [];
+    if (ritardo.length) lista.push({ liv: "err", t: `${ritardo.length} incassi Airbnb/Booking non arrivati sul conto`, v: euro(ritardo.reduce((t, x) => t + Number(x.pagato_da_airbnb || x.atteso || 0), 0)), n: "Il portale li ha già pagati (o avrebbe dovuto) ma su Finom non li trovo. Elenco qui sotto, filtro «In ritardo»." });
+    if (ePrima > 0 && e30 < ePrima * 0.8) lista.push({ liv: "warn", t: "Incassi in calo rispetto al mese prima", v: `${pct((e30 / ePrima - 1) * 100)}`, n: `Ultimi 30 giorni ${euro(e30)} contro ${euro(ePrima)} dei 30 giorni prima (bonifici arrivati su Finom).` });
+    if (pr60aa > 0 && pr60 < pr60aa * 0.85) lista.push({ liv: "warn", t: "Prenotato dei prossimi 60 giorni sotto l'anno scorso", v: `${pct((pr60 / pr60aa - 1) * 100)}`, n: `Prenotazioni già fatte con arrivo nei prossimi 60 giorni ${euro(pr60)}, stesso periodo dell'anno scorso ${euro(pr60aa)} (senza tassa di soggiorno).` });
+    if (uMedia > 0 && u30 > uMedia * 1.25) lista.push({ liv: "warn", t: "Spese più alte del solito", v: `+${pct((u30 / uMedia - 1) * 100)}`, n: `Uscite (bonifici e addebiti, esclusi i proprietari) negli ultimi 30 giorni ${euro(u30)} contro una media di ${euro(uMedia)} al mese.` });
+    strane.forEach((m) => lista.push({ liv: "info", t: `${viste.has(chi(m)) ? "Spesa più alta del solito" : "Fornitore nuovo"}: ${m.controparte || "—"}`, v: euro(m.importo), n: `${dataIt(giorno(m.eseguito))} · ${String(m.descrizione || "").slice(0, 80)}` }));
+    return { lista, e30, ePrima, u30, uMedia, pr60, pr60aa };
+  }, [d, oggi]);
+  if (!a) return null;
+  const col = { err: ["#FEF3F2", "#B42318"], warn: ["#FFFAEB", "#B54708"], info: ["#F5F5F4", "#44403C"] };
+  return (
+    <div className="card" style={{ padding: 16, display: "grid", gap: 10 }}>
+      <div className="row" style={{ alignItems: "baseline" }}><h2 style={{ margin: 0 }}>Avvisi</h2><span className="muted" style={{ fontSize: 12 }}>si aggiornano da soli con i movimenti Finom di ogni mattina</span></div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))", gap: 10 }}>
+        <Kpi t="Entrate ultimi 30 gg" v={euro(a.e30)} n={`30 gg prima: ${euro(a.ePrima)}`} />
+        <Kpi t="Uscite ultimi 30 gg" v={euro(a.u30)} n={`media mensile: ${euro(a.uMedia)}`} />
+        <Kpi t="Prenotato prossimi 60 gg" v={euro(a.pr60)} n={`anno scorso: ${euro(a.pr60aa)}`} />
+      </div>
+      {a.lista.length ? a.lista.map((x, i) => (
+        <div key={i} style={{ background: col[x.liv][0], borderRadius: 10, padding: "10px 12px", display: "flex", gap: 12, alignItems: "baseline" }}>
+          <div style={{ flex: 1 }}><b style={{ color: col[x.liv][1] }}>{x.t}</b><div className="muted" style={{ fontSize: 12 }}>{x.n}</div></div>
+          <b style={{ color: col[x.liv][1], whiteSpace: "nowrap" }}>{x.v}</b>
+        </div>
+      )) : <div className="note info">Nessun avviso: incassi, prenotato e spese nella norma.</div>}
+    </div>
+  );
+}
+
+/* Ogni prenotazione Airbnb/Booking: incassata (con data del bonifico), in attesa o in ritardo. */
+function IncassiOta() {
+  const [righe, setRighe] = useState(null);
+  const [filtro, setFiltro] = useState("in ritardo");
+  const [can, setCan] = useState("");
+  useEffect(() => { leggiTutto("v_fin_incassi_ota", "?select=*&order=arrivo.desc").then(setRighe); }, []);
+  if (!righe) return null;
+  const conta = (st) => righe.filter((r) => (!can || r.canale === can) && r.stato === st);
+  const vis = righe.filter((r) => (!can || r.canale === can) && (!filtro || r.stato === filtro));
+  const PILL = { incassato: "ok", "in attesa": "", "in ritardo": "err" };
+  return (
+    <div className="card" style={{ overflow: "hidden" }}>
+      <div className="sec" style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
+        <div><h2>Incassi Airbnb e Booking, prenotazione per prenotazione</h2>
+          <div className="sub">Ogni bonifico Finom viene abbinato da solo alle sue prenotazioni. Airbnb: dal pagamento registrato su Kross. Booking: dalla struttura nella causale e dall'importo (prenotazioni partite nei giorni prima). Arrivi dal 1° novembre 2026.</div></div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <select value={can} onChange={(e) => setCan(e.target.value)} style={{ width: 130 }}><option value="">Airbnb e Booking</option><option value="AIRBNB">Airbnb</option><option value="BOOKING">Booking</option></select>
+          <div className="seg">
+            {["in ritardo", "in attesa", "incassato", ""].map((st) => <button key={st} className={filtro === st ? "on" : ""} onClick={() => setFiltro(st)}>{st ? `${st[0].toUpperCase() + st.slice(1)} (${conta(st).length} · ${euro(conta(st).reduce((t, r) => t + Number(r.atteso || 0), 0))})` : "Tutte"}</button>)}
+          </div>
+        </div>
+      </div>
+      <div style={{ overflowX: "auto" }}>
+        <table>
+          <thead><tr><th>Canale</th><th>Appartamento</th><th>Ospite</th><th>Soggiorno</th><th className="num">Atteso</th><th>Stato</th><th>Bonifico</th></tr></thead>
+          <tbody>
+            {vis.map((r) => (
+              <tr key={r.id_reservation} style={{ cursor: "default" }}>
+                <td>{canale(r.canale)[1]}</td>
+                <td>{r.nome_kross || "—"}</td>
+                <td>{r.ospite || "—"}<div className="muted" style={{ fontSize: 11 }}>{r.cod_reservation}</div></td>
+                <td>{dataBreve(r.arrivo)} – {dataBreve(r.partenza)}</td>
+                <td className="num">{euro(r.atteso)}</td>
+                <td><span className={"pill " + (PILL[r.stato] || "")}>{r.stato}</span>{r.certezza === "probabile" && <span className="pill warn" style={{ marginLeft: 4 }}>da controllare</span>}</td>
+                <td className="muted" style={{ fontSize: 12, whiteSpace: "normal" }}>
+                  {r.stato === "incassato" ? <>arrivato il {dataIt(r.data_incasso)}{r.incassato && Math.abs(r.incassato - r.atteso) > 1 ? ` · ${euro(r.incassato)}` : ""}</>
+                    : r.emesso_da_airbnb ? <>Airbnb l'ha pagato il {dataIt(r.emesso_da_airbnb)} ({euro(r.pagato_da_airbnb)}), su Finom non c'è</>
+                    : r.canale === "BOOKING" ? <>atteso verso il {dataIt(r.data_attesa)}</> : <>Airbnb non l'ha ancora pagato</>}
+                </td>
+              </tr>
+            ))}
+            {!vis.length && <tr><td colSpan={7} className="muted">Niente qui.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function Cassa() {
   const [d, setD] = useState(null);
   const [aperta, setAperta] = useState(null);
@@ -3240,6 +3351,7 @@ function Cassa() {
         <Kpi t="Da girare ai proprietari" v={euro(conto.daGirare)} tono="warn" n="già incassati, si pagano il 10" />
         <Kpi t="Uscite prossimi 30 giorni" v={euro(conto.uscite30)} n="proprietari, affitti, personale, fissi" />
       </div>
+      <AllerteCassa />
       <PrevisioneCassa costi={d.costi} comp={d.comp} daGirare={conto.daGirare} />
       <div className="note info"><Ico n="warn" /><div>
         Quando arrivano i soldi: <b>Airbnb</b> il giorno dopo il check-in, <b>Booking</b> il giovedì (o venerdì) dopo il check-out, <b>dirette</b> alla prenotazione. Importi già senza commissione OTA e senza tassa di soggiorno.
@@ -3289,6 +3401,7 @@ function Cassa() {
           </table>
         </div>
       )}
+      <IncassiOta />
       <BonificiFinom />
     </div>
   );
