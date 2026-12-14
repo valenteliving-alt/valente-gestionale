@@ -308,7 +308,7 @@ function useBasi() {
 
 /* Dove vanno i soldi pagati dall'ospite: una barra a colori per prenotazione. */
 const SOLDI = [
-  ["valente", "Valente", "#16A34A", "senza"], ["pm", "Property manager", "#EAB308", "senza"], ["agente", "Agente", "#8B5CF6", "senza"],
+  ["valente", "Margine operativo Valente", "#16A34A", "senza"], ["pm", "Property manager", "#EAB308", "senza"], ["agente", "Agente", "#8B5CF6", "senza"],
   ["pulizia", "Pulizie", "#0EA5E9", "senza"], ["ota", "Portale (Airbnb/Booking)", "#F97316", "con"], ["tasse", "Tasse: tutta l'IVA e la cedolare", "#BE185D", null],
   ["proprietario", "Proprietario, netto", "#94A3B8", "no"],
 ];
@@ -626,7 +626,7 @@ function DettaglioPrenotazione({ r, a, chiudi, conto, costoSalvato, salvato }) {
           <div className="sec">
             <h2 style={{ marginBottom: 10 }}>Dove vanno i soldi</h2>
             {conto && <BarraSoldi r={r} c={conto} grande />}
-            <div className="hint">Verde è quello che resta a Valente, prima dei costi fissi del mese.</div>
+            <div className="hint">Verde = margine operativo di Valente su questa prenotazione: provvigione e pulizie pagate dall'ospite (senza IVA) meno property manager, agente, ditta pulizie e biancheria. Restano fuori solo i costi fissi dell'azienda (ufficio, software, commercialista, personale), che si vedono in Andamento.</div>
           </div>
           <div className="sec">
             <h2 style={{ marginBottom: 6 }}>Persone</h2>
