@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useState, useCallback, Fragment } from "react";
 import Planner from "./Planner";
 
 /* FATTURAZIONE E RENDICONTAZIONE — l'app per le fatture.
@@ -1930,7 +1930,7 @@ function Parametro({ c, salva }) {
      = margine Valente  */
 
 const CATEGORIE_COSTO = [["affitto", "Affitto"], ["bollette", "Bollette e utenze"], ["gestionale", "Gestionale e software"], ["pulizie", "Pulizie"], ["manutenzione", "Manutenzione"], ["personale", "Personale"], ["altro", "Altro"]];
-const etiCat = (c) => (CATEGORIE_COSTO.find(([k]) => k === c) || [c, c])[1];
+const etiCat = (c) => ({ biancheria: "Biancheria", quote: "Quote fisse a carico di Valente" })[c] || (CATEGORIE_COSTO.find(([k]) => k === c) || [c, c])[1];
 const mesiDi = (periodo) => (periodo.length === 4 ? Array.from({ length: 12 }, (_, i) => `${periodo}-${String(i + 1).padStart(2, "0")}`) : [periodo]);
 const attivoNelMese = (c, m) => c.attivo !== false && (!c.dal || c.dal.slice(0, 7) <= m) && (!c.al || c.al.slice(0, 7) >= m);
 const pct = (v) => (v == null || !isFinite(v) ? "—" : `${v.toFixed(1).replace(".", ",")}%`);
@@ -2140,6 +2140,143 @@ function Statistiche({ modello }) {
         </div>
       </div>
       <div className="hint">Costo pulizie IVA esclusa. Personale assunto: lo stipendio del mese si divide sugli appartamenti in base alle pulizie fatte, più 15 € di biancheria a pulizia. Nelle gestioni non conta le pulizie pagate dal proprietario.</div>
+    </div>
+  );
+}
+
+/* Controllo di gestione: le due linee (fatturato, costi variabili, margine operativo), sotto i costi fissi dell'azienda voce per voce e l'EBITDA. */
+function ControlloGestione() {
+  const [eco, setEco] = useState(null);
+  const anno = String(new Date().getFullYear());
+  const [periodo, setPeriodo] = useState(anno);
+  useEffect(() => { caricaEconomia().then(setEco); }, []);
+  const periodi = useMemo(() => {
+    const ms = [...new Set((eco?.pren || []).map((p) => p.mese_rendiconto).filter(Boolean))].sort().reverse();
+    return { anni: [...new Set([anno, ...ms.map((m) => m.slice(0, 4))])].sort().reverse(), ms };
+  }, [eco, anno]);
+
+  const d = useMemo(() => {
+    if (!eco) return null;
+    const mesi = mesiDi(periodo);
+    const righe = calcolaMargini(eco, periodo);
+    const linea = (sub) => {
+      const r = righe.filter((x) => x.sub === sub);
+      const S = (f) => r.reduce((t, x) => t + (f(x) || 0), 0);
+      const ota = S((x) => x.ota), ricavo = S((x) => x.ricavo);
+      const fatt = ricavo + ota;
+      const v = {
+        ota, pul: S((x) => x.perDir.pulizie), bia: S((x) => x.perDir.biancheria), quote: S((x) => x.perDir.quote),
+        pm: S((x) => x.pmVar), ag: S((x) => x.costoAg),
+      };
+      const variabili = v.ota + v.pul + v.bia + v.quote + v.pm + v.ag;
+      return { n: r.filter((x) => x.n > 0).length, pren: S((x) => x.n), incasso: S((x) => x.incasso), proprietario: S((x) => x.proprietario), provv: S((x) => x.provv), pulInc: S((x) => x.pulInc), fatt, ricavo, v, variabili, mo: fatt - variabili };
+    };
+    const g = linea(false), sb = linea(true);
+
+    // costi fissi voce per voce
+    const ids = new Set(eco.app.map((a) => a.id_room_type));
+    const subIds = new Set(eco.app.filter((a) => (a.regola?.modello || a.tipo_gestione) === "sublocazione").map((a) => a.id_room_type));
+    const gruppi = { pm: [], persone: [], app: {}, struttura: [] };
+    const seguiti = {};
+    eco.app.forEach((a) => { const p = String(a.prop?.gestore_interno || "").trim().toLowerCase(); if (p) seguiti[p] = 1; });
+    eco.compensi.forEach((c) => {
+      const f = Number(c.fisso_mensile) || 0;
+      if (f && seguiti[c.persona.toLowerCase()]) gruppi.pm.push([`${c.persona} (fisso mensile)`, f * mesi.length, `${euro(f)} al mese`]);
+    });
+    eco.costi.forEach((k) => {
+      const tot = mesi.reduce((t, m) => t + (attivoNelMese(k, m) ? Number(k.importo_mensile) || 0 : 0), 0);
+      if (!tot) return;
+      if (k.id_room_type != null) {
+        if (!ids.has(k.id_room_type)) return;
+        const chiave = k.categoria === "affitto" ? (subIds.has(k.id_room_type) ? "Affitti degli appartamenti in sublocazione" : "Affitti di appartamenti") : `${etiCat(k.categoria)} degli appartamenti`;
+        gruppi.app[chiave] = (gruppi.app[chiave] || 0) + tot;
+      } else if (k.categoria === "personale") gruppi.persone.push([k.voce, tot, `${euro(Number(k.importo_mensile))} al mese`]);
+      else gruppi.struttura.push([k.voce, tot, `${euro(Number(k.importo_mensile))} al mese`]);
+    });
+    let bol = 0, bolNonAss = 0;
+    (eco.bollette || []).forEach((b) => { const v = mesi.reduce((t, m) => t + quotaBollettaNelMese(b, m), 0); bol += v; if (!(b.id_room_types || []).length) bolNonAss += v; });
+    if (bol) gruppi.app["Bollette e utenze degli appartamenti"] = (gruppi.app["Bollette e utenze degli appartamenti"] || 0) + bol;
+    const sez = [
+      ["Compensi fissi dei property manager", gruppi.pm],
+      ["Personale e amministratore", gruppi.persone.sort((a, b) => b[1] - a[1])],
+      ["Appartamenti (ci sono anche se non affittiamo)", Object.entries(gruppi.app).map(([l, v]) => [l, v, l.startsWith("Bollette") && bolNonAss > 1 ? `di cui ${euro(bolNonAss)} ancora da assegnare a un appartamento` : ""]).sort((a, b) => b[1] - a[1])],
+      ["Ufficio, consulenti e software", gruppi.struttura.sort((a, b) => b[1] - a[1])],
+    ].filter((x) => x[1].length);
+    const fissi = sez.reduce((t, [, l]) => t + l.reduce((u, x) => u + x[1], 0), 0);
+    return { g, sb, sez, fissi, mo: g.mo + sb.mo, fatt: g.fatt + sb.fatt, ebitda: g.mo + sb.mo - fissi };
+  }, [eco, periodo]);
+
+  if (!d) return <Vuoto t="Preparo il controllo di gestione…" />;
+  const P = (v, b) => (b > 0 ? pct((v / b) * 100) : "—");
+  const N = (v) => <span style={{ fontVariantNumeric: "tabular-nums" }}>{euro(v)}</span>;
+  const cell = { padding: "5px 8px", textAlign: "right", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
+  const R = ({ l, nota, gv, sv, forte, meno, pctBase, colore }) => (
+    <tr style={{ borderTop: forte ? "1.5px solid var(--ink)" : "1px solid var(--line2)", fontWeight: forte ? 700 : 400 }}>
+      <td style={{ padding: "5px 8px" }}>{l}{nota && <div className="muted" style={{ fontSize: 11.5, fontWeight: 400 }}>{nota}</div>}</td>
+      {[[gv, d.g], [sv, d.sb]].map(([v, L], i) => (
+        <td key={i} style={{ ...cell, color: colore ? (v < 0 ? "var(--err)" : colore) : undefined }}>
+          {v == null ? "" : <>{meno && v > 0 ? "− " : ""}{euro(Math.abs(v))}{pctBase && <div className="muted" style={{ fontSize: 11, fontWeight: 400 }}>{P(v, pctBase(L))}</div>}</>}
+        </td>
+      ))}
+      <td style={{ ...cell, color: colore ? ((gv || 0) + (sv || 0) < 0 ? "var(--err)" : colore) : undefined }}>{gv == null && sv == null ? "" : <>{meno && (gv || 0) + (sv || 0) > 0 ? "− " : ""}{euro(Math.abs((gv || 0) + (sv || 0)))}</>}</td>
+    </tr>
+  );
+  const Sez = ({ t }) => <tr><td colSpan={4} className="muted" style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: ".04em", padding: "12px 8px 2px" }}>{t}</td></tr>;
+  const g = d.g, sb = d.sb;
+  const verde = "var(--ok, #15803D)";
+  return (
+    <div style={{ display: "grid", gap: 16 }}>
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        <select value={periodo} onChange={(e) => setPeriodo(e.target.value)} style={{ width: 200 }}>
+          {periodi.anni.map((y) => <option key={y} value={y}>Anno {y}</option>)}
+          <option disabled>──────────</option>
+          {periodi.ms.map((m) => <option key={m} value={m}>{meseEsteso(m)}</option>)}
+        </select>
+        <span className="muted">Gestioni e sublocazioni insieme · prenotazioni per mese di check-in · importi senza IVA</span>
+      </div>
+      <div className="kpis">
+        <Kpi t="Fatturato" iva="senza" v={euro(d.fatt)} n={`gestioni ${euro(g.fatt)} · sub ${euro(sb.fatt)}`} info="Quello che Valente fattura agli ospiti, senza IVA. Nelle gestioni la quota del proprietario non è nostro fatturato." />
+        <Kpi t="Margine operativo" iva="senza" v={euro(d.mo)} tono={d.mo < 0 ? "warn" : "ok"} n={`${P(d.mo, g.ricavo + sb.ricavo)} dei ricavi netti`} info="Fatturato meno i costi variabili delle due linee: quelli che non avremmo senza quelle prenotazioni." />
+        <Kpi t="Costi fissi" iva="senza" v={euro(d.fissi)} n="ci sono anche senza prenotazioni" info="Compensi fissi, personale, amministratore, affitti, bollette, ufficio, consulenti e software." />
+        <Kpi t="EBITDA" iva="senza" v={euro(d.ebitda)} tono={d.ebitda < 0 ? "warn" : "ok"} n={`${P(d.ebitda, d.fatt)} del fatturato`} info="Margine operativo meno costi fissi: l'utile prima di interessi, tasse, ammortamenti e royalties." />
+      </div>
+      <div className="card" style={{ padding: 16, overflowX: "auto" }}>
+        <h2 style={{ margin: "0 0 4px" }}>Controllo di gestione · {periodo.length === 4 ? `anno ${periodo}` : meseEsteso(periodo)}</h2>
+        <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>Senza IVA. Sotto ogni margine la % sui ricavi netti (fatturato meno commissioni dei portali).</div>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13.5 }}>
+          <thead><tr className="muted" style={{ fontSize: 12 }}><th style={{ textAlign: "left", padding: "4px 8px" }}></th><th style={{ ...cell }}>Gestioni</th><th style={{ ...cell }}>Sublocazioni</th><th style={{ ...cell }}>Totale</th></tr></thead>
+          <tbody>
+            <R l="Prenotazioni" gv={null} sv={null} />
+            <tr><td className="muted" style={{ padding: "0 8px 4px", fontSize: 12 }}>appartamenti con prenotazioni</td><td style={cell}>{g.pren} · {g.n} app.</td><td style={cell}>{sb.pren} · {sb.n} app.</td><td style={cell}>{g.pren + sb.pren}</td></tr>
+            <Sez t="Fatturato della linea" />
+            <R l="Fatturato" nota="gestioni: commissioni portali + provvigione + pulizie · sub: incasso senza IVA" gv={g.fatt} sv={sb.fatt} forte />
+            <R l="di cui provvigioni" gv={g.provv} sv={null} />
+            <R l="di cui pulizie pagate dagli ospiti" gv={g.pulInc} sv={null} />
+            <Sez t="Costi variabili" />
+            <R l="Commissioni dei portali" nota="Airbnb, Booking" gv={g.v.ota} sv={sb.v.ota} meno />
+            <R l="Ditte di pulizie" nota="costo di ogni pulizia" gv={g.v.pul} sv={sb.v.pul} meno />
+            {(g.v.bia + sb.v.bia + g.v.quote + sb.v.quote) > 1 && <R l="Biancheria e quote a carico nostro" gv={g.v.bia + g.v.quote} sv={sb.v.bia + sb.v.quote} meno />}
+            <R l="Property manager, parte variabile" nota="la sua % su ogni prenotazione" gv={g.v.pm} sv={sb.v.pm} meno />
+            <R l="Agenti" nota="la loro % sulla provvigione" gv={g.v.ag} sv={sb.v.ag} meno />
+            <R l="Totale costi variabili" gv={g.variabili} sv={sb.variabili} meno />
+            <R l="Margine operativo" gv={g.mo} sv={sb.mo} forte colore={verde} pctBase={(L) => L.ricavo} />
+            <Sez t="Costi fissi dell'azienda" />
+            {d.sez.map(([t, l]) => (
+              <Fragment key={t}>
+                <tr><td colSpan={4} style={{ padding: "8px 8px 2px", fontWeight: 600 }}>{t}</td></tr>
+                {l.map(([v, imp, nota]) => (
+                  <tr key={v} style={{ borderTop: "1px solid var(--line2)" }}>
+                    <td style={{ padding: "4px 8px 4px 20px" }}>{v}{nota && <div className="muted" style={{ fontSize: 11.5 }}>{nota}</div>}</td><td></td><td></td><td style={cell}>− {euro(imp)}</td>
+                  </tr>
+                ))}
+              </Fragment>
+            ))}
+            <tr style={{ borderTop: "1px solid var(--line2)" }}><td style={{ padding: "5px 8px", fontWeight: 600 }}>Totale costi fissi</td><td></td><td></td><td style={{ ...cell, fontWeight: 600 }}>− {euro(d.fissi)}</td></tr>
+            <tr style={{ borderTop: "1.5px solid var(--ink)", fontWeight: 700 }}><td style={{ padding: "8px" }}>EBITDA<div className="muted" style={{ fontSize: 11.5, fontWeight: 400 }}>margine operativo delle due linee meno i costi fissi</div></td><td></td><td></td><td style={{ ...cell, color: d.ebitda < 0 ? "var(--err)" : verde }}>{euro(d.ebitda)}<div className="muted" style={{ fontSize: 11, fontWeight: 400 }}>{P(d.ebitda, d.fatt)} del fatturato</div></td></tr>
+          </tbody>
+        </table>
+        <div className="hint">Restano fuori dall'EBITDA: royalties, interessi, tasse sull'utile e ammortamenti (arredi). I costi fissi vengono dalla scheda «Costi»: se una voce manca o è sbagliata si corregge lì e questa pagina si aggiorna.</div>
+      </div>
     </div>
   );
 }
@@ -4261,7 +4398,7 @@ const TEMI = {
   gestione: { acc: "#4F46E5", acc2: "#EEF2FF", nome: "Gestioni", desc: "Appartamenti dei proprietari · noi prendiamo la provvigione" },
   sublocazione: { acc: "#0F766E", acc2: "#E6F4F1", nome: "Sublocazioni", desc: "Appartamenti in affitto a noi · l'incasso è nostro" },
 };
-const TABS = [["panoramica", "Panoramica", "home"], ["andamento", "Andamento", "chart"], ["proprietari", "Proprietari", "user"], ["prenotazioni", "Prenotazioni", "list"], ["fatture", "Fatture", "doc"], ["rendiconto", "Rendiconto mensile", "doc"], ["margini", "Margini", "chart"], ["statistiche", "Statistiche", "list"], ["cassa", "Cassa", "euro"], ["appartamenti", "Appartamenti", "home"]];
+const TABS = [["panoramica", "Panoramica", "home"], ["andamento", "Andamento", "chart"], ["proprietari", "Proprietari", "user"], ["prenotazioni", "Prenotazioni", "list"], ["fatture", "Fatture", "doc"], ["rendiconto", "Rendiconto mensile", "doc"], ["controllo", "Controllo di gestione", "chart"], ["margini", "Margini", "chart"], ["statistiche", "Statistiche", "list"], ["cassa", "Cassa", "euro"], ["appartamenti", "Appartamenti", "home"]];
 const TABS_ALTRO = [["ricevute", "Fatture ricevute", "doc"], ["controlli", "Controlli", "check"], ["persone", "Persone", "user"], ["costi", "Costi", "euro"], ["impostazioni", "Impostazioni", "gear"]];
 
 export default function Fatturazione() {
@@ -4336,6 +4473,7 @@ export default function Fatturazione() {
       {tab === "ricevute" && <FattureRicevute />}
       {tab === "proprietari" && <Proprietari />}
       {tab === "margini" && <Margini modello={modello} />}
+      {tab === "controllo" && <ControlloGestione />}
       {tab === "statistiche" && <Statistiche modello={modello} />}
       {tab === "cassa" && <Cassa />}
       {tab === "rendiconto" && <RendicontoMensile key={modello} modello={modello} />}
