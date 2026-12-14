@@ -3951,6 +3951,60 @@ function Proprietari() {
    Tutto da calcolaMargini (stessi numeri della scheda Margini): ricavo di Valente,
    costi (PM, agenti, pulizie, affitti, fissi, bollette) e margine, gestioni + sublocazioni. */
 const meseShift = (m, d) => { const [y, mm] = m.split("-").map(Number); const x = new Date(Date.UTC(y, mm - 1 + d, 1)); return x.toISOString().slice(0, 7); };
+/* Andamento: cosa vuol dire ogni numero e come si calcola. */
+const SPIEGA_ANDAMENTO = {
+  incasso: "Tutto quello che hanno pagato gli ospiti per le prenotazioni con check-in nel periodo, IVA, pulizie e commissioni dei portali comprese (tassa di soggiorno esclusa). Una parte è dei proprietari.",
+  ricavo: "La parte che resta a Valente, senza IVA. Gestioni: la nostra provvigione (dalla fattura Kross quando c'è) più le pulizie pagate dagli ospiti. Sublocazioni: tutto l'incasso senza IVA meno la commissione del portale.",
+  costi: "Tutto quello che si toglie dal Ricavo Valente: property manager (fisso + percentuale), agenti, ditte di pulizie, affitti delle sublocazioni, personale, bollette e i costi fissi dell'azienda (ufficio, software, commercialista…) divisi sugli appartamenti. Il dettaglio è nel riquadro «Come si calcola il margine».",
+  margine: "Ricavo Valente meno tutti i costi. È quello che l'azienda guadagna davvero nel periodo, prima delle tasse sull'utile e delle royalties.",
+  g: "Il margine dei soli appartamenti in gestione per conto dei proprietari: provvigione + pulizie pagate dagli ospiti, meno pulizie, property manager, agenti e la loro parte dei costi fissi.",
+  s: "Il margine dei soli appartamenti in sublocazione: incasso senza IVA meno portali, affitto al proprietario, pulizie, personale, bollette e la loro parte dei costi fissi.",
+  n: "Numero di prenotazioni con check-in nel periodo (non annullate).",
+  rossi: "Appartamenti con margine sotto zero nel periodo: i costi che pesano su di loro superano quello che resta a Valente.",
+  grafico: "Margine mese per mese, contando le prenotazioni nel mese di check-in. Nei mesi futuri entrano solo le prenotazioni già fatte, mentre i costi fissi del mese ci sono già tutti: per questo appaiono in rosso finché non arrivano altre prenotazioni.",
+  costiApp: "Costi che pesano su questo appartamento: pulizie, property manager, agente, affitto e bollette suoi, più la sua parte dei costi fissi dell'azienda (divisi in parti uguali su tutti gli appartamenti) e del personale (diviso sugli appartamenti che pulisce).",
+  margineApp: "Ricavo Valente dell'appartamento meno i suoi costi.",
+};
+function ComeSiCalcola({ t, titolo }) {
+  const [aperto, setAperto] = useState(true);
+  const cat = t.cat || {};
+  const righe = [
+    ["Ricavo Valente", t.ricavo, "provvigioni e pulizie delle gestioni + incasso delle sublocazioni, tutto senza IVA e senza commissioni dei portali", true],
+    ["di cui gestioni", t.ricG, "provvigione (dalla fattura Kross quando c'è) + pulizie pagate dagli ospiti", "sub"],
+    ["di cui sublocazioni", t.ricS, "incasso senza IVA meno la commissione del portale", "sub"],
+    ["Ditte di pulizie", -(cat.pulizie || 0), "costo di ogni pulizia, quando la paga Valente"],
+    ["Property manager", -t.pm, "fisso mensile diviso sugli appartamenti che segue + la sua percentuale"],
+    ["Agenti", -t.ag, "la loro percentuale sulla nostra provvigione senza IVA"],
+    ["Affitti", -(cat.affitto || 0), "canoni delle sublocazioni e quota dell'ufficio"],
+    ["Personale", -(cat.personale || 0), "stipendi del personale delle pulizie e altri costi del personale"],
+    ["Bollette e utenze", -(cat.bollette || 0), "bollette caricate in Costi, divise sugli appartamenti e sui mesi"],
+    ["Software e gestionale", -(cat.gestionale || 0), "Kross, PriceLabs, Google, Claude…"],
+    ["Manutenzione", -(cat.manutenzione || 0), "interventi caricati in Costi"],
+    ["Altri costi fissi", -(cat.altro || 0), "commercialista, amministrazione, varie"],
+  ].filter((r) => r[3] || Math.abs(r[1]) > 0.5);
+  return (
+    <div className="card" style={{ padding: 16 }}>
+      <div className="row" style={{ alignItems: "baseline", cursor: "pointer" }} onClick={() => setAperto(!aperto)}>
+        <h2 style={{ margin: 0 }}>Come si calcola il margine · {titolo}</h2>
+        <span className="muted" style={{ fontSize: 12 }}>{aperto ? "nascondi" : "mostra"}</span>
+      </div>
+      {aperto && <>
+        <div className="muted" style={{ fontSize: 12.5, margin: "4px 0 8px" }}>Tutto senza IVA. Prenotazioni contate nel mese di check-in. I costi fissi dell'azienda sono divisi in parti uguali su tutti gli appartamenti.</div>
+        {righe.map(([l, v, d, tipo]) => (
+          <div key={l} className="row" style={{ alignItems: "baseline", padding: "5px 0", paddingLeft: tipo === "sub" ? 18 : 0, borderTop: tipo === true ? "none" : "1px solid var(--line2)" }}>
+            <span style={{ flex: 1, fontWeight: tipo === true ? 700 : 400, color: tipo === "sub" ? "var(--mute)" : undefined }}>{l}<div className="muted" style={{ fontSize: 11.5, fontWeight: 400 }}>{d}</div></span>
+            <span style={{ fontVariantNumeric: "tabular-nums", fontWeight: tipo === true ? 700 : 400, color: tipo === "sub" ? "var(--mute)" : undefined }}>{tipo === "sub" ? euro(v) : `${v < 0 ? "− " : ""}${euro(Math.abs(v))}`}</span>
+          </div>
+        ))}
+        <div className="row" style={{ alignItems: "baseline", padding: "8px 0 0", borderTop: "2px solid var(--ink)", marginTop: 4 }}>
+          <b style={{ flex: 1 }}>= Margine<div className="muted" style={{ fontSize: 11.5, fontWeight: 400 }}>quello che l'azienda guadagna, prima delle tasse sull'utile e delle royalties</div></b>
+          <b style={{ fontVariantNumeric: "tabular-nums", color: t.margine < 0 ? "var(--err)" : "var(--ok, #15803D)" }}>{euro(t.margine)}</b>
+        </div>
+      </>}
+    </div>
+  );
+}
+
 function Andamento() {
   const [eco, setEco] = useState(null);
   const oggiM = new Date().toISOString().slice(0, 7);
@@ -3960,8 +4014,13 @@ function Andamento() {
 
   const somma = useCallback((periodo) => {
     const r = calcolaMargini(eco, periodo);
-    const t = { incasso: 0, ricavo: 0, costi: 0, margine: 0, n: 0, g: 0, s: 0 };
-    r.forEach((x) => { t.incasso += x.incasso; t.ricavo += x.ricavo; t.costi += x.costoPm + x.costoAg + x.costiTot; t.margine += x.margine; t.n += x.n; if (x.sub) t.s += x.margine; else t.g += x.margine; });
+    const t = { incasso: 0, ricavo: 0, costi: 0, margine: 0, n: 0, g: 0, s: 0, pm: 0, ag: 0, cat: {}, ricG: 0, ricS: 0 };
+    r.forEach((x) => {
+      t.incasso += x.incasso; t.ricavo += x.ricavo; t.costi += x.costoPm + x.costoAg + x.costiTot; t.margine += x.margine; t.n += x.n;
+      t.pm += x.costoPm; t.ag += x.costoAg;
+      if (x.sub) { t.s += x.margine; t.ricS += x.ricavo; } else { t.g += x.margine; t.ricG += x.ricavo; }
+      Object.entries(x.perCat).forEach(([k, v]) => { t.cat[k] = (t.cat[k] || 0) + v; });
+    });
     return { t, righe: r };
   }, [eco]);
 
@@ -3982,7 +4041,7 @@ function Andamento() {
   const Conf = ({ k, label }) => {
     const v = dati.ora[k], vp = dati.p[k], va = dati.a?.[k];
     const dp = delta(v, vp), da = va != null ? delta(v, va) : null;
-    return <Kpi t={label} iva={k === "incasso" ? "con" : k === "n" ? undefined : "senza"} v={euro(v)} tono={k === "margine" ? (v < 0 ? "warn" : "ok") : undefined}
+    return <Kpi t={label} info={SPIEGA_ANDAMENTO[k]} iva={k === "incasso" ? "con" : k === "n" ? undefined : "senza"} v={euro(v)} tono={k === "margine" ? (v < 0 ? "warn" : "ok") : undefined}
       n={[dp && `${dp} vs ${vista === "anno" ? dati.prec : meseEsteso(dati.prec).toLowerCase()}`, da && `${da} vs ${meseEsteso(dati.annoPrima).toLowerCase()}`].filter(Boolean).join(" · ") || "nessun confronto disponibile"} />;
   };
   const rossi = dati.app.filter((x) => x.margine < 0);
@@ -4003,7 +4062,7 @@ function Andamento() {
         </div>
         {vista === "mese" ? <select value={mese} onChange={(e) => setMese(e.target.value)} style={{ width: 190 }}>{mesi.map((m) => <option key={m} value={m}>{meseEsteso(m)}</option>)}</select>
           : <select value={mese.slice(0, 4)} onChange={(e) => setMese(e.target.value + mese.slice(4))} style={{ width: 120 }}>{[...new Set(mesi.map((m) => m.slice(0, 4)))].map((y) => <option key={y} value={y}>{y}</option>)}</select>}
-        <span className="muted">Prenotazioni contate nel mese di check-in. Margine dopo PM, agenti, pulizie, affitti, costi fissi e bollette.</span>
+        <span className="muted">Prenotazioni contate nel mese di check-in. Tocca la «i» accanto a ogni voce per sapere cos'è e come si calcola.</span>
       </div>
       <div className="kpis">
         <Conf k="incasso" label="Pagato dagli ospiti" />
@@ -4012,21 +4071,22 @@ function Andamento() {
         <Conf k="margine" label="Margine" />
       </div>
       <div className="kpis">
-        <Kpi t="Margine gestioni" iva="senza" v={euro(dati.ora.g)} tono={dati.ora.g < 0 ? "warn" : "ok"} />
-        <Kpi t="Margine sublocazioni" iva="senza" v={euro(dati.ora.s)} tono={dati.ora.s < 0 ? "warn" : "ok"} />
-        <Kpi t="Prenotazioni" v={String(dati.ora.n)} n={delta(dati.ora.n, dati.p.n) ? `${delta(dati.ora.n, dati.p.n)} vs periodo prima` : ""} />
-        <Kpi t="Appartamenti in perdita" v={String(rossi.length)} tono={rossi.length ? "warn" : "ok"} n={rossi.length ? rossi.slice(0, 3).map((x) => x.a.nome_kross).join(", ") + (rossi.length > 3 ? "…" : "") : "nessuno"} />
+        <Kpi t="Margine gestioni" info={SPIEGA_ANDAMENTO.g} iva="senza" v={euro(dati.ora.g)} tono={dati.ora.g < 0 ? "warn" : "ok"} />
+        <Kpi t="Margine sublocazioni" info={SPIEGA_ANDAMENTO.s} iva="senza" v={euro(dati.ora.s)} tono={dati.ora.s < 0 ? "warn" : "ok"} />
+        <Kpi t="Prenotazioni" info={SPIEGA_ANDAMENTO.n} v={String(dati.ora.n)} n={delta(dati.ora.n, dati.p.n) ? `${delta(dati.ora.n, dati.p.n)} vs periodo prima` : ""} />
+        <Kpi t="Appartamenti in perdita" info={SPIEGA_ANDAMENTO.rossi} v={String(rossi.length)} tono={rossi.length ? "warn" : "ok"} n={rossi.length ? rossi.slice(0, 3).map((x) => x.a.nome_kross).join(", ") + (rossi.length > 3 ? "…" : "") : "nessuno"} />
       </div>
+      <ComeSiCalcola t={dati.ora} titolo={vista === "anno" ? dati.periodo : meseEsteso(dati.periodo)} />
       <div className="card" style={{ padding: 18 }}>
-        <h2 style={{ marginBottom: 8 }}>Margine degli ultimi mesi</h2>
+        <h2 style={{ marginBottom: 8 }}>Margine degli ultimi mesi<InfoI t="Margine degli ultimi mesi" testo={SPIEGA_ANDAMENTO.grafico} /></h2>
         <GraficoMesi dati={dati.serie} />
-        <div className="hint">I mesi futuri contano solo le prenotazioni già fatte.</div>
+        <div className="hint">Ogni barra è il margine del mese: quello che resta a Valente dopo tutti i costi, compresi i costi fissi dell'azienda. I mesi futuri contano solo le prenotazioni già fatte ma tutti i costi del mese: per questo gennaio e febbraio sono in rosso.</div>
       </div>
       <div className="card" style={{ overflow: "hidden" }}>
         <div className="sec"><h2>Appartamenti · {vista === "anno" ? dati.periodo : meseEsteso(dati.periodo)}</h2><div className="sub">Dal più redditizio al meno redditizio. In rosso quelli in perdita.</div></div>
         <div style={{ overflowX: "auto" }}>
           <table>
-            <thead><tr><th>Appartamento</th><th className="num">Pagato dagli ospiti</th><th className="num">Ricavo Valente</th><th className="num">Costi</th><th className="num">Margine</th></tr></thead>
+            <thead><tr><th>Appartamento</th><th className="num">Pagato dagli ospiti<Info t={SPIEGA_ANDAMENTO.incasso} /></th><th className="num">Ricavo Valente<Info t={SPIEGA_ANDAMENTO.ricavo} /></th><th className="num">Costi<Info t={SPIEGA_ANDAMENTO.costiApp} /></th><th className="num">Margine<Info t={SPIEGA_ANDAMENTO.margineApp} /></th></tr></thead>
             <tbody>{dati.app.map((x) => <Riga key={x.a.id_room_type} x={x} />)}</tbody>
           </table>
         </div>
