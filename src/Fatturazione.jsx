@@ -2194,7 +2194,7 @@ function ContoEconomico({ tot, sub, periodo }) {
         <div className="row" style={{ alignItems: "baseline" }}><h2 style={{ margin: 0 }}>Conto economico · {sub ? "sublocazioni" : "gestioni"} · {periodo.length === 4 ? `anno ${periodo}` : meseEsteso(periodo)}</h2><span className="muted" style={{ fontSize: 12 }}>senza IVA · % sui ricavi netti</span></div>
         <div className="muted" style={{ fontSize: 12, margin: "4px 0 8px" }}>Pagato dagli ospiti: {euro(tot.incasso)} IVA compresa{sub ? "" : `, di cui ${euro(tot.proprietario)} quota dei proprietari`}.</div>
         <Riga l="Fatturato Valente all'ospite" v={fatturato} nota={sub ? "incasso senza IVA" : "commissione del portale + provvigione + pulizie, senza IVA"} />
-        <Riga l="Commissioni dei portali" v={tot.ota || 0} meno nota="partita di giro: le fatturiamo all'ospite e le giriamo ad Airbnb e Booking" />
+        <Riga l="Commissioni dei portali" v={tot.ota || 0} meno nota={sub ? "trattenute da Airbnb e Booking: per noi sono un costo vero" : "partita di giro: le fatturiamo all'ospite e le giriamo ad Airbnb e Booking"} />
         <Riga l="Ricavi netti" v={ricavi} forte />
         {!sub && <><Riga l="provvigioni" v={tot.provv || 0} rientro /><Riga l="pulizie pagate dagli ospiti" v={tot.pulInc || 0} rientro /></>}
         <div className="muted" style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: ".04em", margin: "10px 0 2px" }}>Costi variabili</div>
