@@ -1975,28 +1975,36 @@ function calcolaMargini(eco, periodo) {
     const costoAg = conti.reduce((x, k) => x + k.agente, 0);
     const pulizieCosto = conti.reduce((x, k) => x + (k.aCaricoProprietario ? 0 : (k.pulizia || 0)), 0);
     const senzaCostoPul = conti.filter((k) => k.pulizia == null && !k.aCaricoProprietario).length;
+    const biancheria = conti.reduce((x, k) => x + (k.biancheriaNoi || 0), 0);
+    const quoteFisse = conti.reduce((x, k) => x + (k.vociValente || 0), 0);
+    const pulInc = conti.reduce((x, k) => x + (k.pulizieNoi || 0), 0);
+    const provv = sub ? 0 : ricavo - pulInc;
+    const pmVar = conti.reduce((x, k) => x + k.pm, 0);
 
-    const perCat = {};
+    const perCat = {}, perDir = {}, perGen = {};
+    const metti = (dove, cat, v) => { perCat[cat] = (perCat[cat] || 0) + v; dove[cat] = (dove[cat] || 0) + v; };
     mesi.forEach((m) => costi.forEach((k) => {
       if (!attivoNelMese(k, m)) return;
-      let v = 0;
-      if (k.id_room_type === a.id_room_type) v = Number(k.importo_mensile) || 0;
+      let v = 0, dir = false;
+      if (k.id_room_type === a.id_room_type) { v = Number(k.importo_mensile) || 0; dir = true; }
       else if (k.id_room_type == null && (k.ripartisci_su || []).length) v = k.ripartisci_su.includes(a.id_room_type) ? (Number(k.importo_mensile) || 0) / k.ripartisci_su.length : 0;
       else if (k.id_room_type == null) v = (Number(k.importo_mensile) || 0) / nApp;
-      if (v) perCat[k.categoria] = (perCat[k.categoria] || 0) + v;
+      if (v) metti(dir ? perDir : perGen, k.categoria, v);
     }));
     const cp = Number(a.regola?.costo_pulizia) || 0;
-    if (pulizieCosto) perCat.pulizie = (perCat.pulizie || 0) + pulizieCosto;
+    if (pulizieCosto) metti(perDir, "pulizie", pulizieCosto);
+    if (biancheria) metti(perDir, "biancheria", biancheria);
+    if (quoteFisse) metti(perDir, "quote", quoteFisse);
     bollette.forEach((b) => {
       const ids = b.id_room_types || [];
       if (!ids.includes(a.id_room_type)) return;
       const v = mesi.reduce((s, m) => s + quotaBollettaNelMese(b, m), 0) / ids.length;
-      if (v) perCat.bollette = (perCat.bollette || 0) + v;
+      if (v) metti(perDir, "bollette", v);
     });
     const costiTot = Object.values(perCat).reduce((s, v) => s + v, 0);
     const margine = ricavo - costoPm - costoAg - costiTot;
     return {
-      a, sub, n: mie.length, incasso, ota, netto: incasso - ota, proprietario, ricavo, pm, pmPct, pmFisso, costoPm,
+      a, sub, n: mie.length, incasso, ota, netto: incasso - ota, proprietario, ricavo, provv, pulInc, pmVar, perDir, perGen, pm, pmPct, pmFisso, costoPm,
       agente: a.prop?.agente || null, agPct, agPctMancante: false, costoAg,
       perCat, costiTot, margine, margPct: ricavo > 0 ? (margine / ricavo) * 100 : null, ivaAll, costoPulizia: cp, senzaCostoPul,
     };
@@ -2136,6 +2144,73 @@ function Statistiche({ modello }) {
   );
 }
 
+/* Conto economico di una linea di business (gestioni o sublocazioni): ricavi, costi variabili, margine operativo, costi fissi, EBITDA. */
+function ContoEconomico({ tot, sub, periodo }) {
+  const d = tot.perDir || {}, g = tot.perGen || {};
+  const ricavi = tot.ricavo || 0;
+  const fatturato = sub ? ricavi + (tot.ota || 0) : (tot.ota || 0) + ricavi;
+  const variabili = [
+    ["Ditte di pulizie", d.pulizie, "costo di ogni pulizia pagata da Valente"],
+    ["Biancheria", d.biancheria, "a carico di Valente"],
+    ["Property manager, parte variabile", tot.pmVar, sub ? "la sua percentuale sul ricavo" : "la sua percentuale sulla provvigione senza IVA"],
+    ["Agenti", tot.costoAg, "la loro percentuale sulla provvigione senza IVA"],
+    ["Quote fisse a carico di Valente", d.quote, "voci della prenotazione pagate da noi"],
+  ].filter((x) => Math.abs(x[1] || 0) > 0.5);
+  const diretti = [
+    ["Affitto ai proprietari", d.affitto, "canoni delle sublocazioni"],
+    ["Bollette e utenze", d.bollette, "dell'appartamento"],
+    ["Altri costi dell'appartamento", (d.manutenzione || 0) + (d.gestionale || 0) + (d.altro || 0) + (d.personale || 0), "caricati sul singolo appartamento"],
+  ].filter((x) => Math.abs(x[1] || 0) > 0.5);
+  const fissi = [
+    ["Property manager, parte fissa", tot.pmFisso, "fisso mensile diviso sugli appartamenti che segue"],
+    ["Personale", g.personale, "stipendi, divisi sugli appartamenti dove lavorano"],
+    ["Ufficio", g.affitto, "quota dell'affitto dell'ufficio"],
+    ["Software e gestionale", g.gestionale, "Kross, PriceLabs, Google, Claude…"],
+    ["Bollette generali", g.bollette, ""],
+    ["Manutenzione generale", g.manutenzione, ""],
+    ["Amministrazione e altri costi", (g.altro || 0) + (g.pulizie || 0), "commercialista, Pachino, varie"],
+  ].filter((x) => Math.abs(x[1] || 0) > 0.5);
+  const sum = (l) => l.reduce((t, x) => t + (x[1] || 0), 0);
+  const mo = ricavi - sum(variabili) - sum(diretti);
+  const ebitda = mo - sum(fissi);
+  const P = (v) => (ricavi > 0 ? pct((v / ricavi) * 100) : "—");
+  const moPct = ricavi > 0 ? (mo / ricavi) * 100 : 0;
+  const Riga = ({ l, v, nota, forte, meno, rientro, colore }) => (
+    <div className="row" style={{ alignItems: "baseline", padding: forte ? "8px 0" : "4px 0", paddingLeft: rientro ? 16 : 0, borderTop: forte ? "1.5px solid var(--ink)" : "1px solid var(--line2)" }}>
+      <span style={{ flex: 1, fontWeight: forte ? 700 : 400, color: rientro ? "var(--ink2)" : undefined }}>{l}{nota && <div className="muted" style={{ fontSize: 11.5, fontWeight: 400 }}>{nota}</div>}</span>
+      <span style={{ fontVariantNumeric: "tabular-nums", fontWeight: forte ? 700 : 400, color: colore, minWidth: 110, textAlign: "right" }}>{meno && v > 0 ? "− " : ""}{euro(Math.abs(v))}</span>
+      <span className="muted" style={{ minWidth: 56, textAlign: "right", fontSize: 12 }}>{forte ? P(v) : ""}</span>
+    </div>
+  );
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <div className="kpis">
+        <Kpi t="Ricavi netti" iva="senza" v={euro(ricavi)} info={sub ? "Incasso senza IVA meno le commissioni dei portali." : "Provvigioni più pulizie pagate dagli ospiti, senza IVA. Le commissioni dei portali che fatturiamo all'ospite sono escluse: le giriamo ad Airbnb e Booking."} n={`fatturato ${euro(fatturato)} senza IVA`} />
+        <Kpi t="Margine operativo" iva="senza" v={euro(mo)} tono={moPct >= 40 ? "ok" : "warn"} info="Ricavi netti meno i costi variabili (pulizie, biancheria, parte variabile di property manager e agenti) e i costi diretti degli appartamenti (affitti e bollette). È quanto rende la linea prima dei costi fissi dell'azienda." n={`${P(mo)} dei ricavi netti · obiettivo almeno 40%`} />
+        <Kpi t="Costi fissi" iva="senza" v={euro(sum(fissi))} info="Costi che ci sono comunque: parte fissa del property manager, personale, ufficio, software, amministrazione. Sono divisi in parti uguali su tutti gli appartamenti e questa è la parte di questa linea." n={`${P(sum(fissi))} dei ricavi netti`} />
+        <Kpi t="EBITDA" iva="senza" v={euro(ebitda)} tono={ebitda < 0 ? "warn" : "ok"} info="Margine operativo meno costi fissi. È il risultato della linea prima di ammortamenti, interessi, tasse sull'utile e royalties." n={`${P(ebitda)} dei ricavi netti`} />
+      </div>
+      <div className="card" style={{ padding: 16 }}>
+        <div className="row" style={{ alignItems: "baseline" }}><h2 style={{ margin: 0 }}>Conto economico · {sub ? "sublocazioni" : "gestioni"} · {periodo.length === 4 ? `anno ${periodo}` : meseEsteso(periodo)}</h2><span className="muted" style={{ fontSize: 12 }}>senza IVA · % sui ricavi netti</span></div>
+        <div className="muted" style={{ fontSize: 12, margin: "4px 0 8px" }}>Pagato dagli ospiti: {euro(tot.incasso)} IVA compresa{sub ? "" : `, di cui ${euro(tot.proprietario)} quota dei proprietari`}.</div>
+        <Riga l="Fatturato Valente all'ospite" v={fatturato} nota={sub ? "incasso senza IVA" : "commissione del portale + provvigione + pulizie, senza IVA"} />
+        <Riga l="Commissioni dei portali" v={tot.ota || 0} meno nota="partita di giro: le fatturiamo all'ospite e le giriamo ad Airbnb e Booking" />
+        <Riga l="Ricavi netti" v={ricavi} forte />
+        {!sub && <><Riga l="provvigioni" v={tot.provv || 0} rientro /><Riga l="pulizie pagate dagli ospiti" v={tot.pulInc || 0} rientro /></>}
+        <div className="muted" style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: ".04em", margin: "10px 0 2px" }}>Costi variabili</div>
+        {variabili.map(([l, v, n]) => <Riga key={l} l={l} v={v} nota={n} meno />)}
+        {diretti.length > 0 && <div className="muted" style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: ".04em", margin: "10px 0 2px" }}>Costi diretti degli appartamenti</div>}
+        {diretti.map(([l, v, n]) => <Riga key={l} l={l} v={v} nota={n} meno />)}
+        <Riga l="Margine operativo" v={mo} forte colore={moPct >= 40 ? "var(--ok, #15803D)" : "var(--warn)"} />
+        <div className="muted" style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: ".04em", margin: "10px 0 2px" }}>Costi fissi (parte di questa linea)</div>
+        {fissi.map(([l, v, n]) => <Riga key={l} l={l} v={v} nota={n} meno />)}
+        <Riga l="EBITDA" v={ebitda} forte colore={ebitda < 0 ? "var(--err)" : "var(--ok, #15803D)"} />
+        <div className="hint">Prenotazioni contate nel mese di check-in; nei mesi futuri solo quelle già fatte. I costi fissi dell'azienda sono divisi in parti uguali su tutti gli appartamenti, quindi ogni linea ne porta una parte proporzionale al numero di appartamenti.</div>
+      </div>
+    </div>
+  );
+}
+
 function Margini({ modello }) {
   const [eco, setEco] = useState(null);
   const anno = String(new Date().getFullYear());
@@ -2157,7 +2232,8 @@ function Margini({ modello }) {
   }, [eco, periodo, modello, ordine]);
 
   const tot = useMemo(() => righe.reduce((t, r) => {
-    ["incasso", "ota", "netto", "proprietario", "ricavo", "costoPm", "costoAg", "costiTot", "margine"].forEach((k) => { t[k] = (t[k] || 0) + r[k]; });
+    ["incasso", "ota", "netto", "proprietario", "ricavo", "costoPm", "costoAg", "costiTot", "margine", "provv", "pulInc", "pmVar", "pmFisso"].forEach((k) => { t[k] = (t[k] || 0) + (r[k] || 0); });
+    ["perDir", "perGen"].forEach((g) => { t[g] = t[g] || {}; Object.entries(r[g] || {}).forEach(([c, v]) => { t[g][c] = (t[g][c] || 0) + v; }); });
     return t;
   }, {}), [righe]);
   const chiudi = useCallback(() => setAperta(null), []);
@@ -2181,14 +2257,7 @@ function Margini({ modello }) {
         <span className="muted">Prenotazioni per mese di check-in. Costi fissi e compensi contati per {mesiDi(periodo).length === 1 ? "1 mese" : "12 mesi"}.</span>
       </div>
 
-      <div className="kpis">
-        <Kpi t="Incasso ospiti" v={euro(tot.incasso)} />
-        <Kpi t="Netto OTA" v={euro(tot.netto)} n={`commissioni OTA ${euro(tot.ota)}`} />
-        <Kpi t={sub ? "Ricavo (IVA esclusa)" : "Provvigioni Valente"} v={euro(tot.ricavo)} n={sub ? null : `al proprietario ${euro(tot.proprietario)}`} />
-        <Kpi t="Property manager + agenti" v={euro((tot.costoPm || 0) + (tot.costoAg || 0))} n={`PM ${euro(tot.costoPm)} · agenti ${euro(tot.costoAg)}`} />
-        <Kpi t="Costi fissi" v={euro(tot.costiTot)} n={sub ? "affitti, bollette, quota gestionale…" : "quota gestionale e altri costi"} />
-        <Kpi t="Resta a Valente Living" v={euro(tot.margine)} tono={tot.margine < 0 ? "warn" : "ok"} n={tot.ricavo > 0 ? `${pct((tot.margine / tot.ricavo) * 100)} del ricavo` : null} />
-      </div>
+      <ContoEconomico tot={tot} sub={sub} periodo={periodo} />
 
       {(mancaAg > 0 || senzaCosti > 0 || bolDaAss > 0 || senzaPul > 0) && (
         <div className="note warn"><Ico n="warn" /><div>
@@ -3973,6 +4042,7 @@ function ComeSiCalcola({ t, titolo }) {
     ["di cui gestioni", t.ricG, "provvigione (dalla fattura Kross quando c'è) + pulizie pagate dagli ospiti", "sub"],
     ["di cui sublocazioni", t.ricS, "incasso senza IVA meno la commissione del portale", "sub"],
     ["Ditte di pulizie", -(cat.pulizie || 0), "costo di ogni pulizia, quando la paga Valente"],
+    ["Biancheria e quote fisse", -((cat.biancheria || 0) + (cat.quote || 0)), "biancheria e voci della prenotazione pagate da Valente"],
     ["Property manager", -t.pm, "fisso mensile diviso sugli appartamenti che segue + la sua percentuale"],
     ["Agenti", -t.ag, "la loro percentuale sulla nostra provvigione senza IVA"],
     ["Affitti", -(cat.affitto || 0), "canoni delle sublocazioni e quota dell'ufficio"],
