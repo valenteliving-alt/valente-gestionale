@@ -275,6 +275,7 @@ ${conversazione}`;
   out.azione = ["invia", "approvazione", "nessuna_risposta"].includes(out.azione) ? out.azione : "approvazione";
   out.confidenza = Math.max(0, Math.min(100, Number(out.confidenza) || 0));
   let risposta = String(out.risposta || "")
+    .replace(/<\/?(risposta|parameter|invoke|decisione)[^>]*>/gi, "") // a volte il modello lascia un tag in coda
     .replace(/\*\*(.+?)\*\*/g, "$1").replace(/__(.+?)__/g, "$1").replace(/^#{1,6}\s*/gm, "").replace(/^\s*[-•]\s+/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .replace(/(\s*(cordiali saluti|un caro saluto|saluti)[,!.]?)?\s*\n?\s*(il team di |lo staff di )?valente living[.!]?\s*$/i, "\n\nTommaso")
