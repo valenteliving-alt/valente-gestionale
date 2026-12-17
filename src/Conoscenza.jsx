@@ -4,6 +4,8 @@ import { useState, useEffect, useMemo, useCallback } from "react";
    • "Da approvare": cose imparate dalle chat. Un ok e diventano una voce verificata.
    • "Appartamenti": ogni scheda con cosa manca, cosa va controllato e cosa è verificato.
    • "Vale per tutti": le regole uguali in ogni casa (biancheria, asciugacapelli…).
+   • "Prova Airbnb e Booking": cosa risponderebbe il nostro bot accanto alla risposta vera (kb_prova_ota).
+   Le voci verificate arrivano da sole al bot WhatsApp e all'assistente vocale (trigger kb_distribuisci).
    Tabelle: kb_voci, kb_suggerimenti, kb_giri; vista v_kb_copertura. Ogni modifica salva la
    versione precedente in kb_voci_storico (trigger). */
 
@@ -151,6 +153,54 @@ function Suggerimento({ s, nome, onGestito }) {
   );
 }
 
+const ESITI = { invia: ["Partirebbe da sola", "#047857", "#ECFDF5"], approvazione: ["Chiederebbe il tuo ok", "#B45309", "#FFFBEB"], nessuna_risposta: ["Non risponderebbe", "#475569", "#F1F5F9"] };
+
+function Prova() {
+  const [righeP, setRighe] = useState(null);
+  const [err, setErr] = useState("");
+  useEffect(() => { api("GET", "kb_prova_ota?select=*&order=creato_il.desc&limit=60").then(setRighe).catch((e) => setErr(e.message)); }, []);
+  const vota = async (p, g) => {
+    try { const [n] = await api("PATCH", `kb_prova_ota?id=eq.${p.id}`, { giudizio: p.giudizio === g ? null : g }); setRighe((x) => x.map((y) => (y.id === p.id ? n : y))); setErr(""); }
+    catch (e) { setErr(e.message); }
+  };
+  const votate = (righeP || []).filter((p) => p.giudizio), buone = votate.filter((p) => p.giudizio === "bene").length;
+  const blocco = (titolo, testo) => <div style={{ flex: "1 1 260px", minWidth: 0 }}><div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--gray)", marginBottom: 4 }}>{titolo}</div><div style={{ fontSize: 14, lineHeight: 1.55, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{testo}</div></div>;
+  return (
+    <>
+      <p style={{ fontSize: 14, marginBottom: 14, lineHeight: 1.55 }}>
+        Qui il tuo bot non manda niente: scrive cosa avrebbe risposto, accanto alla risposta arrivata davvero all'ospite. Segna se va bene, così capiamo quando può sostituire Ecco.
+        {votate.length > 0 && <strong> Finora {buone} su {votate.length} vanno bene.</strong>}
+      </p>
+      {err && <p role="alert" style={{ color: "var(--red)", fontSize: 14 }}>{err}</p>}
+      {!righeP && !err && <p style={{ color: "var(--gray)" }}>Carico…</p>}
+      {righeP && !righeP.length && <p style={{ fontSize: 14, color: "var(--gray)" }}>Ancora nessuna risposta. Il bot controlla le chat ogni 15 minuti.</p>}
+      <div style={{ display: "grid", gap: 12 }}>
+        {(righeP || []).map((p) => {
+          const [et, col, sf] = ESITI[p.azione] || ESITI.approvazione;
+          return (
+            <div key={p.id} style={card}>
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
+                <span style={{ fontSize: 12.5, color: "var(--gray)" }}>{p.appartamento} · {p.canale === "AIRBNB" ? "Airbnb" : p.canale === "BOOKING" ? "Booking" : "Diretta"} · {new Date(p.creato_il).toLocaleString("it-IT", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
+                <span style={{ fontSize: 11.5, fontWeight: 600, color: col, background: sf, padding: "3px 9px", borderRadius: 999 }}>{et}</span>
+              </div>
+              <p style={{ fontSize: 14.5, fontWeight: 600, margin: "0 0 12px", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{p.domanda}</p>
+              <div style={{ display: "flex", gap: 18, flexWrap: "wrap" }}>
+                {blocco("Il tuo bot", p.bozza || "Nessuna risposta")}
+                {blocco("Risposta arrivata all'ospite", p.risposta_data || "Nessuna, quando il bot ha letto la chat")}
+              </div>
+              {p.azione === "approvazione" && p.motivo && <p style={{ fontSize: 13, color: "var(--gray)", margin: "10px 0 0" }}>Perché chiede: {p.motivo}</p>}
+              <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                <button className={p.giudizio === "bene" ? "bp" : "bg"} aria-pressed={p.giudizio === "bene"} onClick={() => vota(p, "bene")}>Va bene</button>
+                <button className={p.giudizio === "male" ? "bp" : "bg"} aria-pressed={p.giudizio === "male"} onClick={() => vota(p, "male")}>Non va bene</button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
 export default function Conoscenza() {
   const [tab, setTab] = useState("approva");
   const [app, setApp] = useState([]);
@@ -199,7 +249,7 @@ export default function Conoscenza() {
     } catch (e) { setErr(e.message); }
   };
 
-  const schede = [["approva", `Da approvare${sugg.length ? ` (${sugg.length})` : ""}`], ["app", "Appartamenti"], ["tutti", "Vale per tutti"]];
+  const schede = [["approva", `Da approvare${sugg.length ? ` (${sugg.length})` : ""}`], ["app", "Appartamenti"], ["tutti", "Vale per tutti"], ["prova", "Prova Airbnb e Booking"]];
   const vai = (t) => { setTab(t); setFiltro("tutte"); setScelto(t === "tutti" ? null : undefined); };
   const a = scelto != null ? app.find((x) => x.id_room_type === scelto) : null;
 
@@ -232,6 +282,8 @@ export default function Conoscenza() {
           {!sugg.length && <p style={{ fontSize: 14, color: "var(--gray)" }}>Niente da approvare. Ogni notte leggo le chat nuove e qui trovi quello che vale la pena aggiungere.</p>}
         </>
       )}
+
+      {tab === "prova" && <Prova />}
 
       {!carico && tab === "app" && scelto === undefined && (
         <>

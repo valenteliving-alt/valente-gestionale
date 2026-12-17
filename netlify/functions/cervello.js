@@ -186,7 +186,7 @@ exports.handler = async (event) => {
     : "(scheda non compilata)";
   // lo storico vecchio è in parte corrotto ("[object Object]"): si scarta
   const kbGrezza = String(b.kb || "");
-  const kb = kbGrezza.replace(/REGOLE DI STILE[\s\S]*$/i, "").includes("[object Object]") ? "" : kbGrezza.replace(/REGOLE DI STILE[\s\S]*$/i, "").slice(0, 4000);
+  const kb = kbGrezza.replace(/REGOLE DI STILE[\s\S]*$/i, "").includes("[object Object]") ? "" : kbGrezza.replace(/REGOLE DI STILE[\s\S]*$/i, "").slice(0, 9000);
 
   let esempi = [];
   try { esempi = await esempiSimili({ appartamento, domanda, idThread: b.id_thread }); } catch { esempi = []; }

@@ -39,6 +39,10 @@
 [functions."kb-impara-cron"]
   schedule = "10 3 * * *"
 
+# Prova in ombra delle risposte Airbnb/Booking: non invia nulla, confronta e basta
+[functions."ota-prova-cron"]
+  schedule = "*/15 * * * *"
+
 # Valutatore immobili: pagina a sé, servita dallo stesso dominio del CRM
 [[redirects]]
   from = "/valutazione"
