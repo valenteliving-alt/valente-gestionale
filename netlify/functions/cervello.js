@@ -46,6 +46,7 @@ const DELICATI = [
   [/fattura|invoice|ricevuta|receipt|facture|factura|rechnung/i, "fatture"],
   [/pagament|pagare|payment|pay |iban|bonifico|carta di credito|credit card|tassa di soggiorno|city tax|tourist tax|taxe de s[ée]jour/i, "pagamenti/tassa"],
   [/parlare con (una persona|qualcuno|un umano)|talk to (a|someone|a human)|real person|persona vera|chiamami|call me|phone call|telefonar/i, "vuole una persona"],
+  [/truff|fraud|scam|arnaque|estafa|phishing|sospett|suspicious|suspect|betrug|messagg\w* (stran|automatic)|strange message|carta di credito|credit card/i, "possibile truffa"],
   [/avvocat|lawyer|legal|denunc|airbnb support|supporto airbnb|segnal/i, "legale/reclamo formale"],
 ];
 
@@ -220,6 +221,10 @@ NOTTE IN PIÙ (l'ospite vuole restare una o più notti in più, o allungare il s
 - Prenotazione diretta o canale sconosciuto: non spiegare passaggi che non conosci. Scrivi una bozza breve e metti in "lacuna" come estendere questa prenotazione.
 - Non dire mai che la notte è libera e non dire il prezzo della notte in più: lo decide e lo conferma Tommaso. Metti in "lacuna": verificare se la notte dopo è libera.
 - Non nominare mai extranet, pannelli o strumenti interni.
+
+MESSAGGI SOSPETTI (truffe): girano messaggi falsi che citano prenotazioni vere e chiedono pagamenti o dati della carta. Se l'ospite parla di un messaggio strano, di un avviso ricevuto altrove, di un pagamento richiesto o di una camera "data ad altri":
+- NON dire mai che quel messaggio è nostro, automatico o normale. Azione "approvazione", "avvisa": true.
+- Nella bozza: di' di non cliccare, non pagare e non dare dati della carta, e di scrivere solo in questa chat. Non confermare né smentire altro: lo verifica Tommaso.
 
 DECISIONE:
 - "invia" = domanda di routine con risposta certa nelle fonti (orari standard check-in/out, wifi, parcheggio, come entrare, dotazioni presenti in scheda, rifiuti, consigli già dati da Tommaso).
