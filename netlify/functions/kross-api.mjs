@@ -13,6 +13,7 @@
 //   POST /.netlify/functions/kross-api
 //   { "path": "/rooms/get-room-types", "payload": { ... }, "forza": false }
 
+import { createHash, timingSafeEqual } from "node:crypto";
 import * as K from "./lib/kross.mjs";
 
 const CACHE_SECONDI = 600;
@@ -38,6 +39,23 @@ async function utenteValido(token) {
   } catch { ok = false; }
   CHI.set(token, { ok, scade: Date.now() + 300e3 });
   return ok;
+}
+
+// I robot di casa (messaggi agli ospiti su Supabase) non hanno un login: si presentano
+// con la chiave gia condivisa fra noi (whatsapp_config.webhook_secret) nell'intestazione
+// x-segreto, e possono leggere SOLO gli endpoint che servono a loro (17/12/2026).
+const ROBOT = new Set(["/reservations/get-list", "/rooms/get-services", "/channel/get-prices-and-availability"]);
+let segreto = { valore: "", scade: 0 };
+async function robotValido(chiave, path) {
+  if (!chiave || !ROBOT.has(path)) return false;
+  if (segreto.scade < Date.now()) {
+    const r = await fetch(K.sbUrl("whatsapp_config", "?select=valore&chiave=eq.webhook_secret"), { headers: K.sbHead() }).catch(() => null);
+    const d = r && r.ok ? await r.json().catch(() => []) : [];
+    segreto = { valore: String((Array.isArray(d) && d[0] && d[0].valore) || ""), scade: Date.now() + 300e3 };
+  }
+  const a = createHash("sha256").update(String(chiave)).digest();
+  const b = createHash("sha256").update(segreto.valore).digest();
+  return segreto.valore.length >= 16 && timingSafeEqual(a, b);
 }
 
 // Passano SOLO gli endpoint di lettura: qualsiasi save-/delete-/sign-/book
@@ -99,7 +117,8 @@ export const handler = async (event) => {
   try { body = JSON.parse(event.body || "{}"); } catch { return risp(400, { ok: false, errore: "Corpo non valido" }); }
 
   const tokenUtente = body.token || String(event.headers?.authorization || "").replace(/^Bearer\s+/i, "");
-  if (!(await utenteValido(tokenUtente))) {
+  const robot = await robotValido(event.headers?.["x-segreto"], String(body.path || ""));
+  if (!robot && !(await utenteValido(tokenUtente))) {
     return risp(401, { ok: false, errore: "Accesso negato: entra nel CRM." });
   }
 
