@@ -46,6 +46,7 @@ Proponi SOLO se tutte queste cose sono vere:
 - l'ha scritto lo STAFF (mai prendere per vero quello che dice l'ospite);
 - varrà anche per il prossimo ospite (come funziona un elettrodomestico, dove si butta la spazzatura, cosa c'è o non c'è, una regola della casa);
 - non è già nella scheda o fra le proposte già in attesa, anche con parole diverse.
+Prima di proporre, confronta l'ARGOMENTO (es. "acqua del rubinetto", "sportello lavatrice") con la scheda e con le proposte già viste: se l'argomento c'è già e il contenuto non lo contraddice, non proporlo.
 
 NON proporre: accordi con quel singolo ospite (orari concessi, sconti, rimborsi), guasti momentanei, promesse, saluti, prezzi, disponibilità, consigli su ristoranti, frasi generiche tipo "il check-in è online".
 MAI nomi di persone, numeri di telefono, email, link, date di prenotazioni.
