@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef, Fragment } from "rea
 import Archivio from "./Archivio";
 import Utm from "./Utm";
 import Schede from "./Schede";
+import Conoscenza from "./Conoscenza";
 import MessaggiAI from "./MessaggiAI";
 import Ecosistema from "./Ecosistema";
 import AgentiAI from "./AgentiAI";
@@ -3996,6 +3997,8 @@ function App({ utente, onLogout }) {
     { id: "lead", label: "Lead", icon: "🎯", count: null, group: "Operativo" },
     { id: "utm", label: "Link tracciati", icon: "🔗", count: null, group: "Operativo" },
     { id: "compliance", label: "Compliance", icon: "✅", count: stats.senzaCin > 0 ? stats.senzaCin : null, group: "Operativo" },
+    // Quello che il bot sa degli appartamenti, al posto di Ecco (17/12/2026). Solo master/soci (RLS)
+    ...(vedoTutto ? [{ id: "conoscenza", label: "Conoscenza ospiti", icon: "💡", count: null, group: "Operativo" }] : []),
     { id: "schede", label: "Schede Immobili", icon: "🏠", count: null, group: "Operativo" },
     { id: "ecosistema", label: "Ecosistema", icon: "🌐", count: null, group: "Operativo" },
     { id: "agenti-ai", label: "Agenti AI", icon: "🕹️", count: null, group: "Operativo" },
@@ -4016,14 +4019,14 @@ function App({ utente, onLogout }) {
        per chi vede tutto. Property manager e agenti restano come prima. */
     .map(i => {
       if (!vedoTutto) return i;
-      const ATTIVE = ["home", "notifiche", "team", "lead", "proprietari", "proprieta", "lancio", "report", "autofatture"];
+      const ATTIVE = ["home", "notifiche", "team", "lead", "proprietari", "proprieta", "lancio", "conoscenza", "report", "autofatture"];
       if (!ATTIVE.includes(i.id)) return { ...i, group: "In pausa" };
       const { group, ...resto } = i; // le voci attive stanno sempre in vista, fuori dalle tendine
       return resto;
     })
     .sort((a, b) => {
       if (!vedoTutto) return 0;
-      const ORDINE = ["home", "notifiche", "team", "lead", "proprietari", "proprieta", "lancio", "report", "autofatture"];
+      const ORDINE = ["home", "notifiche", "team", "lead", "proprietari", "proprieta", "lancio", "conoscenza", "report", "autofatture"];
       const pa = ORDINE.indexOf(a.id), pb = ORDINE.indexOf(b.id);
       return (pa < 0 ? 99 : pa) - (pb < 0 ? 99 : pb);
     })
@@ -4188,6 +4191,7 @@ function App({ utente, onLogout }) {
             view === "archivio" ? <Archivio proprieta={proprieta} owners={owners} /> :
             view === "guida" ? <Guida /> :
             view === "compliance" ? <Compliance proprieta={proprieta} owners={owners} onPatch={(id, patch) => sb.patch("proprieta", id, patch)} onDataChanged={load} /> :
+            view === "conoscenza" && vedoTutto ? <Conoscenza /> :
             view === "schede" ? <Schede /> :
             view === "messaggiai" ? <MessaggiAI /> :
             view === "ecosistema" ? <Ecosistema /> :

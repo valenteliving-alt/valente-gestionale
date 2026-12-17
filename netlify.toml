@@ -34,6 +34,11 @@
 [functions."kross-sync-cron"]
   schedule = "20 5 * * *"
 
+# Conoscenza ospiti: ogni notte legge le chat del giorno prima e propone voci nuove
+# (solo proposte: si approvano nella pagina "Conoscenza ospiti")
+[functions."kb-impara-cron"]
+  schedule = "10 3 * * *"
+
 # Valutatore immobili: pagina a sé, servita dallo stesso dominio del CRM
 [[redirects]]
   from = "/valutazione"
