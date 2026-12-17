@@ -17,6 +17,29 @@ import * as K from "./lib/kross.mjs";
 
 const CACHE_SECONDI = 600;
 
+// SICUREZZA (17/12/2026): prima chiunque conoscesse l'indirizzo poteva leggere
+// le prenotazioni. Ora serve il token di un utente CRM attivo.
+const CHI = new Map();
+async function utenteValido(token) {
+  if (!token) return false;
+  const c = CHI.get(token);
+  if (c && c.scade > Date.now()) return c.ok;
+  let ok = false;
+  try {
+    const ru = await fetch(`${K.SUPABASE_URL}/auth/v1/user`, { headers: { apikey: K.SERVICE_KEY, Authorization: "Bearer " + token } });
+    if (ru.ok) {
+      const u = await ru.json().catch(() => null);
+      if (u && u.id) {
+        const rc = await fetch(K.sbUrl("collaboratori", `?select=attivo&user_id=eq.${encodeURIComponent(u.id)}`), { headers: K.sbHead() });
+        const righe = await rc.json().catch(() => []);
+        ok = Array.isArray(righe) && righe.length > 0 && righe[0].attivo !== false;
+      }
+    }
+  } catch { ok = false; }
+  CHI.set(token, { ok, scade: Date.now() + 300e3 });
+  return ok;
+}
+
 // Passano SOLO gli endpoint di lettura: qualsiasi save-/delete-/sign-/book
 // viene respinto qui, prima di uscire da Netlify. La sola lettura e imposta
 // dal server, non dal frontend.
@@ -74,6 +97,11 @@ export const handler = async (event) => {
 
   let body = {};
   try { body = JSON.parse(event.body || "{}"); } catch { return risp(400, { ok: false, errore: "Corpo non valido" }); }
+
+  const tokenUtente = body.token || String(event.headers?.authorization || "").replace(/^Bearer\s+/i, "");
+  if (!(await utenteValido(tokenUtente))) {
+    return risp(401, { ok: false, errore: "Accesso negato: entra nel CRM." });
+  }
 
   const path = String(body.path || "");
   if (!CONSENTITI.has(path)) {

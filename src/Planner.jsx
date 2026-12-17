@@ -425,7 +425,7 @@ function Fattura({ idRes }) {
     try {
       const r = await fetch("/.netlify/functions/kross-api", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: "/documents/get-list", payload: { id_reservation: idRes, date_form: "2020-01-01", date_to: "2030-12-31", with_elements: true } }),
+        body: JSON.stringify({ token: tok(), path: "/documents/get-list", payload: { id_reservation: idRes, date_form: "2020-01-01", date_to: "2030-12-31", with_elements: true } }),
       });
       const j = await r.json().catch(() => null);
       if (j && j.ok && Array.isArray(j.dati)) { setStato({ caricando: false, docs: j.dati, errore: "" }); return; }
