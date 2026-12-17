@@ -90,7 +90,7 @@ function NuovaVoce({ rt, onAggiunta }) {
   const salva = async () => {
     if (!voce.trim() || !testo.trim()) { setErr("Servono titolo e testo."); return; }
     try {
-      const [n] = await api("POST", "kb_voci", { id_room_type: rt, voce: voce.trim(), testo: testo.trim(), sezione, stato: "verificata", fonte: "Scritta nel CRM", solo_ospite_verificato: RISERVATE.includes(sezione) });
+      const [n] = await api("POST", "kb_voci", { id_room_type: rt, voce: voce.trim(), testo: testo.trim(), sezione, stato: "verificata", fonte: "Scritta nel CRM", solo_ospite_verificato: RISERVATE.includes(sezione) || /(codice|keybox|cassett|tastier|password)[^.]{0,80}[0-9]{3,}/i.test(testo) });
       onAggiunta(n); setApri(false); setVoce(""); setTesto(""); setErr("");
     } catch (e) { setErr(/duplicate|unica/.test(e.message) ? "Esiste già una voce con questo titolo: modificala." : e.message); }
   };

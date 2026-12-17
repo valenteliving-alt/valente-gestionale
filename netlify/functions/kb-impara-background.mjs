@@ -102,6 +102,9 @@ const norma = (s) => pulito(s).toLowerCase().replace(/[^a-z0-9àèéìòù]/g, "
 // Seconda rete, oltre al prompt: niente telefoni, email o link nelle proposte
 const haDatiPersonali = (t) => /https?:\/\/|www\.|\S+@\S+\.\S+|\+?\d[\d\s./-]{7,}\d/.test(t);
 
+// Codici e password restano riservati anche se l'AI li mette in una sezione pubblica
+const haCodici = (t) => /(codice|code|keybox|key box|cassett|scatolin|tastier|password|pwd|pin)[^.]{0,80}[0-9]{3,}/i.test(t) || /password/i.test(t);
+
 export const handler = async (event) => {
   let body = {};
   try { body = JSON.parse(event.body || "{}"); } catch { /* vuoto */ }
@@ -148,7 +151,7 @@ export const handler = async (event) => {
             method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=representation" },
             body: JSON.stringify({
               id_room_type: rt, titolo, sezione: x.sezione, proposta: testo, domanda: haDatiPersonali(domanda) ? null : domanda,
-              solo_ospite_verificato: RISERVATE.has(x.sezione), origine: "chat ospiti Kross", riferimento: `kross:${t.id_thread}:${norma(titolo)}`,
+              solo_ospite_verificato: RISERVATE.has(x.sezione) || haCodici(testo), origine: "chat ospiti Kross", riferimento: `kross:${t.id_thread}:${norma(titolo)}`,
             }),
           });
           proposte += ins?.length || 0;
