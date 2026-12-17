@@ -12,6 +12,9 @@
 //   /.netlify/functions/kross-sync-background?full=1     → ricarica completa dal 2025
 //   /.netlify/functions/kross-sync-background?dal=2026   → ricarica completa da un anno preciso
 //   /.netlify/functions/kross-sync-background?documenti=2026 → solo documenti fiscali (con righe) di un anno
+//   /.netlify/functions/kross-sync-background?veloce=1     → solo prenotazioni nuove o cambiate (1 chiamata a Kross).
+//       La lancia pg_cron ogni 2 minuti: serve a mandare subito il benvenuto WhatsApp (Tommaso, 17/12/2026).
+//       Il giro completo resta una volta al giorno. Non tocca ultimo_sync/ultimo_esito, salvo errore nei log.
 //
 // Girando in background la risposta HTTP e sempre 202: l'esito finisce in
 // kross_stato.ultimo_esito e nei log della funzione.
@@ -350,6 +353,27 @@ async function sincronizzaIncassiOta(log) {
   }
 }
 
+// ─────────────────── giro veloce: solo prenotazioni nuove o cambiate ───────────────────
+async function giroVeloce(log) {
+  const r = await fetch(K.sbUrl("kross_prenotazioni", "?select=ultimo_agg&order=ultimo_agg.desc.nullslast&limit=1"), { headers: K.sbHead() });
+  const d = await r.json().catch(() => []);
+  if (!Array.isArray(d) || !d[0] || !d[0].ultimo_agg) return 0; // senza un punto di partenza ci pensa il giro completo
+  const da = new Date(new Date(d[0].ultimo_agg).getTime() - 30 * 60e3).toISOString().slice(0, 19).replace("T", " ");
+  const lista = (await scaricaPrenotazioni({ last_update_from: da }, log))
+    .filter((x) => (x.departure || "9999") >= `${ANNO_MINIMO}-01-01`);
+  if (!lista.length) return 0;
+  // Si riscrivono solo quelle davvero cambiate rispetto a quello che abbiamo gia
+  const ids = lista.map((x) => x.id_reservation).join(",");
+  const rv = await fetch(K.sbUrl("kross_prenotazioni", `?select=id_reservation,ultimo_agg&id_reservation=in.(${ids})`), { headers: K.sbHead() });
+  const note = await rv.json().catch(() => []);
+  const visto = new Map((Array.isArray(note) ? note : []).map((x) => [x.id_reservation, x.ultimo_agg ? new Date(x.ultimo_agg).getTime() : 0]));
+  const nuove = lista.filter((x) => {
+    const agg = mappaPrenotazione(x).ultimo_agg;
+    return !visto.has(x.id_reservation) || !agg || new Date(agg + (/[zZ+]/.test(agg.slice(10)) ? "" : "Z")).getTime() !== visto.get(x.id_reservation);
+  });
+  return salvaPrenotazioni(nuove, log);
+}
+
 // ─────────────────── handler ───────────────────
 export const handler = async (event) => {
   const righeLog = [];
@@ -361,6 +385,16 @@ export const handler = async (event) => {
   try {
     if (!K.SERVICE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY non configurata");
     if (!process.env.KROSS_API_KEY) throw new Error("Credenziali API Kross non configurate su Netlify");
+
+    if (qs.veloce === "1") {
+      try {
+        const n = await giroVeloce(log);
+        return { statusCode: 200, body: JSON.stringify({ ok: true, esito: `Veloce: ${n}`, log: righeLog }) };
+      } catch (e) {
+        log("Veloce: non riuscito — " + String(e.message || e).slice(0, 200)); // riprova al giro dopo
+        return { statusCode: 500, body: JSON.stringify({ ok: false }) };
+      }
+    }
 
     // Solo documenti (con righe) di un anno: ?documenti=2026
     if (qs.documenti) {
